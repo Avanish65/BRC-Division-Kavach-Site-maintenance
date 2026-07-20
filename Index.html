@@ -1,0 +1,1046 @@
+<!DOCTYPE html>
+<html>
+<head>
+  <base target="_top">
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <!-- Tailwind CSS -->
+  <script src="https://cdn.tailwindcss.com"></script>
+  <script>
+    tailwind.config = {
+      darkMode: 'class', 
+    }
+  </script>
+  <!-- React & ReactDOM (Stable Versions to prevent white screen) -->
+  <script src="https://cdnjs.cloudflare.com/ajax/libs/react/18.2.0/umd/react.production.min.js" crossorigin="anonymous"></script>
+  <script src="https://cdnjs.cloudflare.com/ajax/libs/react-dom/18.2.0/umd/react-dom.production.min.js" crossorigin="anonymous"></script>
+  <!-- Babel (Pinned Stable Version) -->
+  <script src="https://cdnjs.cloudflare.com/ajax/libs/babel-standalone/7.23.5/babel.min.js" crossorigin="anonymous"></script>
+  <style>
+    body { font-family: 'Segoe UI', Roboto, Helvetica, Arial, sans-serif; }
+    .table-container::-webkit-scrollbar { width: 8px; height: 8px; }
+    .table-container::-webkit-scrollbar-track { background: transparent; border-radius: 4px; }
+    .table-container::-webkit-scrollbar-thumb { background: #cbd5e1; border-radius: 4px; }
+    .dark .table-container::-webkit-scrollbar-thumb { background: #475569; }
+    .table-container::-webkit-scrollbar-thumb:hover { background: #94a3b8; }
+    .dark .table-container::-webkit-scrollbar-thumb:hover { background: #64748b; }
+    .sticky-col { position: sticky; left: 0; z-index: 10; box-shadow: 2px 0 5px -2px rgba(0,0,0,0.1); }
+    .dark .sticky-col { box-shadow: 2px 0 5px -2px rgba(0,0,0,0.5); }
+    input[type=number]::-webkit-inner-spin-button, input[type=number]::-webkit-outer-spin-button { -webkit-appearance: none; margin: 0; }
+  </style>
+  <!-- Server-Side Data Injection -->
+  <script>
+    window.SERVER_DATA = null;
+    try {
+      var rawData = "<?!= typeof initialData !== 'undefined' ? initialData.replace(/\\/g, '\\\\').replace(/\"/g, '\\\"') : '' ?>";
+      if (rawData) window.SERVER_DATA = JSON.parse(rawData);
+    } catch(e) {}
+  </script>
+</head>
+<body class="bg-slate-50 dark:bg-slate-900 transition-colors duration-200">
+  <div id="root"></div>
+  <script type="text/babel">
+    const { useState, useEffect, useMemo, useRef } = React;
+    const isGAS = typeof google !== 'undefined' && google.script;
+    const Icons = {
+      Check: () => <svg className="w-5 h-5" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path strokeLinecap="round" strokeLinejoin="round" strokeWidth="2" d="M5 13l4 4L19 7"></path></svg>,
+      Alert: () => <svg className="w-5 h-5" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path strokeLinecap="round" strokeLinejoin="round" strokeWidth="2" d="M12 9v2m0 4h.01m-6.938 4h13.856c1.54 0 2.502-1.667 1.732-3L13.732 4c-.77-1.333-2.694-1.333-3.464 0L3.34 16c-.77 1.333.192 3 1.732 3z"></path></svg>,
+      Upload: () => <svg className="w-5 h-5" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path strokeLinecap="round" strokeLinejoin="round" strokeWidth="2" d="M4 16v1a3 3 0 003 3h10a3 3 0 003-3v-1m-4-8l-4-4m0 0L8 8m4-4v12"></path></svg>,
+      File: () => <svg className="w-5 h-5" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path strokeLinecap="round" strokeLinejoin="round" strokeWidth="2" d="M9 12h6m-6 4h6m2 5H7a2 2 0 01-2-2V5a2 2 0 012-2h5.586a1 1 0 01.707.293l5.414 5.414a1 1 0 01.293.707V19a2 2 0 01-2 2z"></path></svg>,
+      Trash: () => <svg className="w-4 h-4 mr-2" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path strokeLinecap="round" strokeLinejoin="round" strokeWidth="2" d="M19 7l-.867 12.142A2 2 0 0116.138 21H7.862a2 2 0 01-1.995-1.858L5 7m5 4v6m4-6v6m1-10V4a1 1 0 00-1-1h-4a1 1 0 00-1 1v3M4 7h16"></path></svg>,
+      Ban: () => <svg className="w-4 h-4 mr-2" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path strokeLinecap="round" strokeLinejoin="round" strokeWidth="2" d="M18.364 18.364A9 9 0 005.636 5.636m12.728 12.728A9 9 0 015.636 5.636m12.728 12.728L5.636 5.636"></path></svg>,
+      ExternalLink: () => <svg className="w-4 h-4 ml-1" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path strokeLinecap="round" strokeLinejoin="round" strokeWidth="2" d="M10 6H6a2 2 0 00-2 2v10a2 2 0 002 2h10a2 2 0 002-2v-4M14 4h6m0 0v6m0-6L10 14"></path></svg>,
+      Filter: () => <svg className="w-4 h-4 text-slate-400 dark:text-slate-500" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path strokeLinecap="round" strokeLinejoin="round" strokeWidth="2" d="M3 4a1 1 0 011-1h16a1 1 0 011 1v2.586a1 1 0 01-.293.707l-6.414 6.414a1 1 0 00-.293.707V17l-4 4v-6.586a1 1 0 00-.293-.707L3.293 7.293A1 1 0 013 6.586V4z"></path></svg>,
+      Plus: () => <svg className="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path strokeLinecap="round" strokeLinejoin="round" strokeWidth="2" d="M12 4v16m8-8H4"></path></svg>,
+      Minus: () => <svg className="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path strokeLinecap="round" strokeLinejoin="round" strokeWidth="2" d="M20 12H4"></path></svg>,
+      Edit: () => <svg className="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path strokeLinecap="round" strokeLinejoin="round" strokeWidth="2" d="M15.232 5.232l3.536 3.536m-2.036-5.036a2.5 2.5 0 113.536 3.536L6.5 21.036H3v-3.572L16.732 3.732z"></path></svg>,
+      Settings: () => <svg className="w-4 h-4 mr-2" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path strokeLinecap="round" strokeLinejoin="round" strokeWidth="2" d="M10.325 4.317c.426-1.756 2.924-1.756 3.35 0a1.724 1.724 0 002.573 1.066c1.543-.94 3.31.826 2.37 2.37a1.724 1.724 0 001.065 2.572c1.756.426 1.756 2.924 0 3.35a1.724 1.724 0 00-1.066 2.573c.94 1.543-.826 3.31-2.37 2.37a1.724 1.724 0 00-2.572 1.065c-.426 1.756-2.924 1.756-3.35 0a1.724 1.724 0 00-2.573-1.066c-1.543.94-3.31-.826-2.37-2.37a1.724 1.724 0 00-1.065-2.572c-1.756-.426-1.756-2.924 0-3.35a1.724 1.724 0 001.066-2.573c-.94-1.543.826-3.31 2.37-2.37.996.608 2.296.07 2.572-1.065z"></path><path strokeLinecap="round" strokeLinejoin="round" strokeWidth="2" d="M15 12a3 3 0 11-6 0 3 3 0 016 0z"></path></svg>,
+      Sun: () => <svg className="w-5 h-5" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path strokeLinecap="round" strokeLinejoin="round" strokeWidth="2" d="M12 3v1m0 16v1m9-9h-1M4 12H3m15.364 6.364l-.707-.707M6.343 6.343l-.707-.707m12.728 0l-.707.707M6.343 17.657l-.707.707M16 12a4 4 0 11-8 0 4 4 0 018 0z"></path></svg>,
+      Moon: () => <svg className="w-5 h-5" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path strokeLinecap="round" strokeLinejoin="round" strokeWidth="2" d="M20.354 15.354A9 9 0 018.646 3.646 9.003 9.003 0 0012 21a9.003 9.003 0 008.354-5.646z"></path></svg>
+    };
+    const MONTHS = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
+    const maskEmail = (email) => {
+      if (!email) return '';
+      const [name, domain] = email.split('@');
+      if (!domain) return email;
+      return name.substring(0, 3) + '****@' + domain;
+    };
+    const FULL_LOCATIONS_LIST = [
+      { name: "SURAT(ST) (SKAVACH)", type: "Stations (SKAVACH)", section: "BRC-URN" },
+      { name: "BRC-RRI (RIU)", type: "RIU Locations", section: "BRC-URN" }
+    ];
+    const generateDummyData = () => {
+      return FULL_LOCATIONS_LIST.map((loc, idx) => ({ 
+        rowIndex: idx+6, name: loc.name, type: loc.type, section: loc.section, 
+        months: MONTHS.map((m, mIdx) => ({ month: m, colIndex: mIdx+2, status: 'Pending', link: '', vswrLink: '', reportDetails: '', comments: '' })) 
+      }));
+    };
+    const MOCK_SETTINGS = {
+      years: [new Date().getFullYear() - 1, new Date().getFullYear()],
+      visibleMonths: {
+         [new Date().getFullYear() - 1]: MONTHS,
+         [new Date().getFullYear()]: MONTHS
+      },
+      sections: ["BRC-URN", "CYI-GDA"],
+      oems: ["Medha", "Siemens", "Alstom"],
+      staff: [{name: "Dilip", email: "sharmamark29@gmail.com", designation: "SE/Medha", assignedSections: ["All"], oem: "Medha", allowPin: true, pin: "123456"}],
+      locations: FULL_LOCATIONS_LIST
+    };
+    function App() {
+      const [data, setData] = useState([]);
+      const [loading, setLoading] = useState(true);
+      const [filter, setFilter] = useState('All');
+      const [sectionFilter, setSectionFilter] = useState('All');
+      const [error, setError] = useState(null);
+      const [userEmail, setUserEmail] = useState(window.SERVER_DATA?.userEmail || 'preview.user@railway.gov.in'); 
+      const [isAdmin, setIsAdmin] = useState(window.SERVER_DATA?.isAdmin || false);
+      const [settings, setSettings] = useState(window.SERVER_DATA?.settings || MOCK_SETTINGS);
+      const [selectedYear, setSelectedYear] = useState(window.SERVER_DATA?.currentYear || new Date().getFullYear());
+      // Dark Mode State
+      const [darkMode, setDarkMode] = useState(() => {
+        try {
+          const stored = localStorage.getItem('dashboard_theme');
+          if (stored) return stored === 'dark';
+        } catch(e) {}
+        return false;
+      });
+      const isPolling = useRef(false);
+      const [refreshCountdown, setRefreshCountdown] = useState(10); 
+      const [showAdminPanel, setShowAdminPanel] = useState(false);
+      const [adminTab, setAdminTab] = useState('Logs');
+      const [isAdminUpdating, setIsAdminUpdating] = useState(false);
+      const [newYear, setNewYear] = useState('');
+      const [newSection, setNewSection] = useState('');
+      const [newOem, setNewOem] = useState('');
+      const [newLocName, setNewLocName] = useState('');
+      const [newLocType, setNewLocType] = useState('Stations (SKAVACH)');
+      const [newLocSection, setNewLocSection] = useState(settings.sections?.[0] || 'BRC-URN');
+      const [adminMonthsYear, setAdminMonthsYear] = useState(selectedYear);
+      const [staffForm, setStaffForm] = useState([]);
+      const [visibleMonthsForm, setVisibleMonthsForm] = useState(MONTHS);
+      const [logs, setLogs] = useState([]); 
+      const [modal, setModal] = useState({ isOpen: false, type: 'upload', cellInfo: null });
+      const [uploadFile, setUploadFile] = useState(null);
+      const [vswrFile, setVswrFile] = useState(null); // NEW: VSWR File State
+      const [comments, setComments] = useState('');
+      const [isProcessing, setIsProcessing] = useState(false);
+      const [allSigned, setAllSigned] = useState(false);
+      const [unsignedPages, setUnsignedPages] = useState('');
+      const [railwayStaff, setRailwayStaff] = useState([{ name: '', designation: '' }]); 
+      const [oemStaff, setOemStaff] = useState([]); 
+      const [pendingOtpStaff, setPendingOtpStaff] = useState(null);
+      const [generatedOtp, setGeneratedOtp] = useState('');
+      const [otpInput, setOtpInput] = useState('');
+      const [otpTimer, setOtpTimer] = useState(0); 
+      const [otpExpiryTime, setOtpExpiryTime] = useState(0); 
+      const [isSendingOtp, setIsSendingOtp] = useState(false);
+      const [otpError, setOtpError] = useState('');
+      const [deleteProcess, setDeleteProcess] = useState(false);
+      const [deleteAvailableStaff, setDeleteAvailableStaff] = useState([]);
+      const [deleteSelectedStaff, setDeleteSelectedStaff] = useState(null);
+      const [expectedDeleteOtp, setExpectedDeleteOtp] = useState('');
+      const [deleteOtp, setDeleteOtp] = useState('');
+      const [deleteOtpTimer, setDeleteOtpTimer] = useState(0); 
+      const [deleteOtpExpiry, setDeleteOtpExpiry] = useState(0); 
+      const [isSendingDeleteOtp, setIsSendingDeleteOtp] = useState(false);
+      const [deleteOtpError, setDeleteOtpError] = useState('');
+      // Handle Dark Mode Toggle
+      useEffect(() => {
+        if (darkMode) {
+          document.documentElement.classList.add('dark');
+          try { localStorage.setItem('dashboard_theme', 'dark'); } catch(e) {}
+        } else {
+          document.documentElement.classList.remove('dark');
+          try { localStorage.setItem('dashboard_theme', 'light'); } catch(e) {}
+        }
+      }, [darkMode]);
+      const fetchData = (year, isSilent = false) => {
+        if (!isSilent) setLoading(true);
+        isPolling.current = isSilent;
+        if (window.SERVER_DATA && !isSilent) {
+           if (window.SERVER_DATA.success) {
+             setData(window.SERVER_DATA.locations || []);
+             if (window.SERVER_DATA.userEmail) setUserEmail(window.SERVER_DATA.userEmail);
+             if (window.SERVER_DATA.isAdmin !== undefined) setIsAdmin(window.SERVER_DATA.isAdmin);
+             if (window.SERVER_DATA.settings) setSettings(window.SERVER_DATA.settings);
+           } else setError(window.SERVER_DATA.error);
+           window.SERVER_DATA = null; 
+           setLoading(false); setRefreshCountdown(10); 
+           return;
+        }
+        if (isGAS) {
+          google.script.run
+            .withSuccessHandler((res) => {
+              if (res.success) {
+                setData(res.locations || []);
+                if (!isSilent) {
+                  setUserEmail(res.userEmail); setIsAdmin(res.isAdmin);
+                  setSettings(res.settings); setSelectedYear(res.currentYear);
+                  if (res.settings.sections) setNewLocSection(res.settings.sections[0]);
+                }
+              } else if (!isSilent) setError(res.error);
+              if (!isSilent) setLoading(false);
+              isPolling.current = false; setRefreshCountdown(10); 
+            })
+            .withFailureHandler((err) => { 
+              if (!isSilent) setError(err.message); 
+              if (!isSilent) setLoading(false); 
+              isPolling.current = false; setRefreshCountdown(10); 
+            }).getDashboardData(year);
+        } else {
+          if (!isSilent) {
+            setTimeout(() => {
+              setData(generateDummyData());
+              setIsAdmin(true); setLoading(false);
+            }, 800);
+          } else setRefreshCountdown(10);
+        }
+      };
+      const fetchLogs = () => {
+        if (isGAS) {
+          google.script.run.withSuccessHandler((res) => { if (res.success) setLogs(res.logs || []); }).getLogsWebApp();
+        } else {
+           setLogs([{ timestamp: new Date().toLocaleString(), user: 'preview@example.com', action: 'UPLOAD', details: 'Uploaded report' }]);
+        }
+      };
+      useEffect(() => { fetchData(selectedYear, false); }, [selectedYear]);
+      useEffect(() => {
+        let intervalId;
+        if (!isProcessing && !isAdminUpdating && !modal.isOpen) {
+            intervalId = setInterval(() => {
+                setRefreshCountdown((prev) => {
+                    if (prev <= 1) { fetchData(selectedYear, true); return 10; }
+                    return prev - 1;
+                });
+            }, 1000);
+        }
+        return () => clearInterval(intervalId);
+      }, [selectedYear, isProcessing, isAdminUpdating, modal.isOpen]);
+      useEffect(() => {
+        let interval;
+        if (otpTimer > 0 || otpExpiryTime > 0 || deleteOtpTimer > 0 || deleteOtpExpiry > 0) {
+          interval = setInterval(() => {
+            if (otpTimer > 0) setOtpTimer(p => p > 0 ? p - 1 : 0);
+            if (otpExpiryTime > 0) setOtpExpiryTime(p => { if (p === 1 && pendingOtpStaff) setOtpError('OTP expired.'); return p > 0 ? p - 1 : 0; });
+            if (deleteOtpTimer > 0) setDeleteOtpTimer(p => p > 0 ? p - 1 : 0);
+            if (deleteOtpExpiry > 0) setDeleteOtpExpiry(p => { if (p === 1 && expectedDeleteOtp) setDeleteOtpError('OTP expired.'); return p > 0 ? p - 1 : 0; });
+          }, 1000);
+        }
+        return () => clearInterval(interval);
+      }, [otpTimer, otpExpiryTime, pendingOtpStaff, deleteOtpTimer, deleteOtpExpiry, expectedDeleteOtp]);
+      const handleCellClick = (location, monthData) => {
+        setAllSigned(false); setUnsignedPages(''); setRailwayStaff([{ name: '', designation: '' }]); setOemStaff([]);
+        setPendingOtpStaff(null); setOtpInput(''); setGeneratedOtp(''); setOtpTimer(0); setOtpExpiryTime(0); setOtpError('');
+        setDeleteProcess(false); setExpectedDeleteOtp(''); setDeleteOtp(''); setDeleteOtpTimer(0); setDeleteOtpExpiry(0); setDeleteOtpError('');
+        if (monthData.status === 'Pending') {
+          setModal({ isOpen: true, type: 'upload', cellInfo: { location, ...monthData } });
+          setUploadFile(null); 
+          setVswrFile(null); // Reset VSWR file
+          setComments('');
+        } else {
+          setModal({ isOpen: true, type: 'view', cellInfo: { location, ...monthData } });
+        }
+      };
+      const closeModal = () => { if (!isProcessing) setModal({ isOpen: false, type: 'upload', cellInfo: null }); };
+      // Filter staff based on the location's section
+      const getAllowedStaff = () => {
+         if (!modal.cellInfo || !modal.cellInfo.location) return [];
+         const locSection = modal.cellInfo.location.section;
+         return settings.staff.filter(s => 
+           !s.assignedSections || 
+           s.assignedSections.includes('All') || 
+           s.assignedSections.includes(locSection)
+         );
+      };
+      const handleSendOtp = (staffName, isResend = false) => {
+        setOtpError(''); setIsSendingOtp(true);
+        const otp = Math.floor(100000 + Math.random() * 900000).toString();
+        setGeneratedOtp(otp); setPendingOtpStaff(staffName); setOtpTimer(30); setOtpExpiryTime(300); 
+        const staffObj = settings.staff.find(s => s.name === staffName);
+        if (isGAS) {
+          google.script.run.withSuccessHandler(() => { setIsSendingOtp(false); if(!isResend) setOtpInput(''); }).withFailureHandler((err) => { setOtpError('Error: ' + err.message); setIsSendingOtp(false); })
+            .sendOtpEmailWebApp(staffObj ? staffObj.email : '', otp, staffName, modal.cellInfo.location.name);
+        } else {
+          setTimeout(() => { setIsSendingOtp(false); if(!isResend) setOtpInput(''); }, 1000);
+        }
+      };
+      const handleVerifyOtp = (e) => {
+        e.preventDefault();
+        const staffObj = settings.staff.find(s => s.name === pendingOtpStaff);
+        const isValidOtp = generatedOtp && otpInput === generatedOtp && otpExpiryTime > 0;
+        const isValidPin = staffObj && staffObj.allowPin && staffObj.pin && otpInput === staffObj.pin;
+        if (isValidOtp || isValidPin) {
+          setOemStaff([...oemStaff, pendingOtpStaff]);
+          setPendingOtpStaff(null); setOtpInput(''); setGeneratedOtp(''); setOtpError(''); setOtpTimer(0); setOtpExpiryTime(0);
+        } else {
+          if (generatedOtp && otpExpiryTime === 0 && !isValidPin) {
+            setOtpError('OTP has expired. Please resend or use PIN.');
+          } else {
+            setOtpError('Invalid PIN or OTP.');
+          }
+        }
+      };
+      const initiateDeleteProcess = () => {
+        let extractedStaff = [];
+        const locSection = modal.cellInfo.location.section;
+        // Handles both old 'Medha Staff:' legacy logs and new 'OEM Staff:' logs
+        const staffMatch = (modal.cellInfo.reportDetails || "").match(/(?:OEM|Medha) Staff:\s*([^\n]+)/);
+        if (staffMatch && staffMatch[1]) {
+            staffMatch[1].split(',').forEach(entry => {
+                const namePart = entry.split(' - ')[0].trim();
+                const sObj = settings.staff.find(s => s.name === namePart);
+                // ONLY extract if they are still authorized for this section
+                if (sObj && (!sObj.assignedSections || sObj.assignedSections.includes('All') || sObj.assignedSections.includes(locSection))) {
+                    extractedStaff.push(sObj);
+                }
+            });
+        }
+        extractedStaff = [...new Map(extractedStaff.map(item => [item.name, item])).values()];
+        if (extractedStaff.length === 0) {
+           if (confirm("No authorized OEM Staff found in this report to approve deletion. An administrator may need to manually remove this or update permissions. Proceed with forced deletion?")) {
+              executeRemove();
+           }
+           return;
+        }
+        setDeleteAvailableStaff(extractedStaff); setDeleteSelectedStaff(extractedStaff[0]); setDeleteProcess(true);
+        setExpectedDeleteOtp(''); setDeleteOtp(''); setDeleteOtpError('');
+      };
+      const handleSendDeleteOtp = (isResend = false) => {
+        setDeleteOtpError(''); setIsSendingDeleteOtp(true);
+        const otp = Math.floor(100000 + Math.random() * 900000).toString();
+        setExpectedDeleteOtp(otp); setDeleteOtpTimer(30); setDeleteOtpExpiry(300); 
+        if (isGAS) {
+          google.script.run.withSuccessHandler(() => { setIsSendingDeleteOtp(false); if(!isResend) setDeleteOtp(''); }).withFailureHandler((err) => { setDeleteOtpError('Error: ' + err.message); setIsSendingDeleteOtp(false); })
+            .sendOtpEmailWebApp(deleteSelectedStaff.email, otp, deleteSelectedStaff.name, modal.cellInfo.location.name); 
+        } else {
+          setTimeout(() => { setIsSendingDeleteOtp(false); if(!isResend) setDeleteOtp(''); }, 1000);
+        }
+      };
+      const handleVerifyDeleteOtp = () => {
+        const isValidOtp = expectedDeleteOtp && deleteOtp === expectedDeleteOtp && deleteOtpExpiry > 0;
+        const isValidPin = deleteSelectedStaff && deleteSelectedStaff.allowPin && deleteSelectedStaff.pin && deleteOtp === deleteSelectedStaff.pin;
+        if (isValidOtp || isValidPin) {
+          setDeleteOtpError(''); executeRemove(); 
+        } else {
+          if (expectedDeleteOtp && deleteOtpExpiry === 0 && !isValidPin) {
+             setDeleteOtpError('OTP expired. Please resend or use PIN.');
+          } else {
+             setDeleteOtpError('Invalid PIN or OTP.'); 
+          }
+        }
+      };
+      const executeRemove = () => {
+        setIsProcessing(true);
+        updateLocalState(modal.cellInfo.location.rowIndex, modal.cellInfo.colIndex, { status: 'Pending', link: '', vswrLink: '', reportDetails: '', comments: '' });
+        if (isGAS) {
+          google.script.run.withSuccessHandler(() => { closeModal(); setIsProcessing(false); })
+            .removeReportWebApp(modal.cellInfo.location.rowIndex, modal.cellInfo.colIndex, selectedYear, `Deleted report for ${modal.cellInfo.location.name} (${modal.cellInfo.month})`);
+        } else { setTimeout(() => { closeModal(); setIsProcessing(false); }, 1000); }
+      };
+      const handleAccept = () => {
+        if (!confirm("Are you sure you want to accept this report and mark it as 'Done'?")) return;
+        setIsProcessing(true);
+        const locName = modal.cellInfo.location.name;
+        updateLocalState(modal.cellInfo.location.rowIndex, modal.cellInfo.colIndex, { status: 'Done' });
+        if (isGAS) {
+            google.script.run.withSuccessHandler(() => { closeModal(); setIsProcessing(false); })
+                .acceptReportWebApp(modal.cellInfo.location.rowIndex, modal.cellInfo.colIndex, selectedYear, `Accepted report for ${locName} (${modal.cellInfo.month})`);
+        } else { setTimeout(() => { closeModal(); setIsProcessing(false); }, 1000); }
+      };
+      const handleUpload = async (e) => {
+        e.preventDefault();
+        if (pendingOtpStaff) { alert("Please complete OTP verification."); return; }
+        if (!allSigned && !unsignedPages.trim()) { alert("Mention unsigned pages."); return; }
+        const validRailwayStaff = railwayStaff.filter(staff => staff.name.trim() !== '');
+        if (validRailwayStaff.length === 0) { alert("Enter Railway Staff name."); return; }
+        if (oemStaff.length === 0) { alert("Verify at least one OEM Staff member."); return; }
+        setIsProcessing(true);
+        const newStatus = (comments.trim() || !allSigned) ? 'Review' : 'Done';
+        let reportDetails = `Railway Staff: ${validRailwayStaff.map(s => s.designation.trim() ? `${s.name} (${s.designation})` : s.name).join(', ')}`;
+        // Group by OEM in report details
+        reportDetails += `\nOEM Staff: ${oemStaff.map(name => { const sObj = settings.staff.find(s => s.name === name); return sObj ? `${sObj.name} - ${sObj.designation} (${sObj.oem || 'Medha'})` : name; }).join(', ')}`;
+        reportDetails += `\nAll pages signed: ${allSigned ? 'Yes' : 'No (Pages: ' + unsignedPages + ')'}`;
+        reportDetails += `\nUploaded By: ${userEmail}\nUploaded At: ${new Date().toLocaleString('en-IN', { day: '2-digit', month: 'short', year: 'numeric', hour: '2-digit', minute: '2-digit', hour12: true })}`;
+        const selectedEmails = oemStaff.map(name => settings.staff.find(s => s.name === name)?.email).filter(e => e);
+        updateLocalState(modal.cellInfo.location.rowIndex, modal.cellInfo.colIndex, { status: newStatus, link: '#uploading...', vswrLink: vswrFile ? '#uploading...' : '', reportDetails: reportDetails, comments: comments.trim() });
+        if (isGAS) {
+          const readFile = (file) => new Promise((resolve) => {
+            if (!file) return resolve(null);
+            const reader = new FileReader();
+            reader.onload = (ev) => resolve(ev.target.result);
+            reader.readAsDataURL(file);
+          });
+          try {
+             const mainBase64 = uploadFile ? await readFile(uploadFile) : null;
+             const vswrBase64 = vswrFile ? await readFile(vswrFile) : null;
+             google.script.run.withSuccessHandler((res) => {
+                  if (res.success) { 
+                      updateLocalState(modal.cellInfo.location.rowIndex, modal.cellInfo.colIndex, { link: res.newLink, vswrLink: res.newVswrLink || '' }); 
+                      closeModal(); 
+                  } else {
+                      alert("Error: " + res.error);
+                  }
+                  setIsProcessing(false);
+                })
+                .processUploadWebApp(mainBase64, uploadFile?.name, vswrBase64, vswrFile?.name, reportDetails, comments.trim(), newStatus, modal.cellInfo.location.rowIndex, modal.cellInfo.colIndex, selectedEmails, modal.cellInfo.location.name, selectedYear, `Uploaded report for ${modal.cellInfo.location.name} (${modal.cellInfo.month})`);
+          } catch(err) {
+             alert("File reading error: " + err.message);
+             setIsProcessing(false);
+          }
+        } else { setTimeout(() => { closeModal(); setIsProcessing(false); }, 1000); }
+      };
+      const handleReject = () => {
+        const reason = prompt("Enter rejection reason:");
+        if (!reason) return;
+        setIsProcessing(true);
+        updateLocalState(modal.cellInfo.location.rowIndex, modal.cellInfo.colIndex, { status: 'Pending', link: '', vswrLink: '', reportDetails: '', comments: '' });
+        let emailsToNotify = [];
+        const uploaderMatch = (modal.cellInfo.reportDetails || "").match(/Uploaded By:\s*([^\n]+)/);
+        if (uploaderMatch && uploaderMatch[1]) emailsToNotify.push(uploaderMatch[1].trim());
+        const staffMatch = (modal.cellInfo.reportDetails || "").match(/(?:OEM|Medha) Staff:\s*([^\n]+)/);
+        if (staffMatch && staffMatch[1]) {
+            staffMatch[1].split(',').forEach(entry => {
+                const namePart = entry.split(' - ')[0].trim();
+                const sObj = settings.staff.find(s => s.name === namePart);
+                if (sObj && sObj.email) emailsToNotify.push(sObj.email);
+            });
+        }
+        if (isGAS) {
+            google.script.run.withSuccessHandler(() => { closeModal(); setIsProcessing(false); })
+                .rejectReportWebApp(modal.cellInfo.location.rowIndex, modal.cellInfo.colIndex, modal.cellInfo.location.name, reason, [...new Set(emailsToNotify)], selectedYear, `Rejected report for ${modal.cellInfo.location.name} (${modal.cellInfo.month}). Reason: ${reason}`);
+        } else { setTimeout(() => { closeModal(); setIsProcessing(false); }, 1000); }
+      };
+      const updateLocalState = (rowIndex, colIndex, updates) => {
+        setData(prev => prev.map(loc => {
+          if (loc.rowIndex === rowIndex) return { ...loc, months: loc.months.map(m => m.colIndex === colIndex ? { ...m, ...updates } : m) };
+          return loc;
+        }));
+      };
+      // DYNAMIC FILTERING & STATS CALCULATION
+      const filteredData = useMemo(() => {
+        let result = data;
+        if (filter !== 'All') result = result.filter(loc => loc.type && loc.type.includes(filter));
+        if (sectionFilter !== 'All') result = result.filter(loc => loc.section === sectionFilter);
+        return result;
+      }, [data, filter, sectionFilter]);
+      const displayedMonths = useMemo(() => {
+        if (!settings.visibleMonths) return MONTHS;
+        if (Array.isArray(settings.visibleMonths)) return settings.visibleMonths; // legacy check
+        return settings.visibleMonths[selectedYear] || MONTHS;
+      }, [settings.visibleMonths, selectedYear]);
+      const calculatedStats = useMemo(() => {
+        let done = 0, review = 0, pending = 0, total = 0;
+        filteredData.forEach(loc => {
+          if (loc.months) {
+            loc.months.forEach(m => {
+              if (displayedMonths.includes(m.month)) {
+                if (m.status === 'Done') done++;
+                else if (m.status === 'Review') review++;
+                else pending++;
+                total++;
+              }
+            });
+          }
+        });
+        return { done, review, pending, total };
+      }, [filteredData, displayedMonths]);
+      const openAdminPanel = () => {
+        setAdminTab('Logs'); 
+        setStaffForm(JSON.parse(JSON.stringify(settings.staff))); // Deep copy
+        setAdminMonthsYear(selectedYear);
+        if (settings.visibleMonths && !Array.isArray(settings.visibleMonths)) {
+           setVisibleMonthsForm(settings.visibleMonths[selectedYear] || MONTHS);
+        } else {
+           setVisibleMonthsForm(MONTHS);
+        }
+        if(settings.sections) setNewLocSection(settings.sections[0]);
+        setShowAdminPanel(true);
+        fetchLogs();
+      };
+      const handleAdminMonthYearChange = (e) => {
+         const y = parseInt(e.target.value);
+         setAdminMonthsYear(y);
+         if (settings.visibleMonths && !Array.isArray(settings.visibleMonths)) {
+            setVisibleMonthsForm(settings.visibleMonths[y] || MONTHS);
+         } else {
+            setVisibleMonthsForm(MONTHS);
+         }
+      };
+      const handleAdminAction = (actionFunc, ...args) => {
+        setIsAdminUpdating(true);
+        if(isGAS) {
+          google.script.run.withSuccessHandler((res) => {
+            if(res.success) { 
+               setSettings(res.settings); 
+               setStaffForm([...res.settings.staff]);
+               if(res.settings.sections) setNewLocSection(res.settings.sections[0]);
+               alert("Success!"); 
+               fetchData(selectedYear, false); 
+            } else alert("Error: " + res.error);
+            setIsAdminUpdating(false);
+          }).withFailureHandler((err) => { alert(err); setIsAdminUpdating(false); })[actionFunc](...args);
+        } else {
+          setTimeout(() => { 
+            alert("Preview Action Success!"); 
+            if (actionFunc === 'deleteYearWebApp') {
+               const updatedYears = settings.years.filter(y => y !== args[0]);
+               setSettings({...settings, years: updatedYears});
+               if (selectedYear === args[0]) setSelectedYear(updatedYears[0]);
+            } else if (actionFunc === 'editYearWebApp') {
+               const oldY = args[0];
+               const newY = args[1];
+               const updatedYears = settings.years.map(y => y === oldY ? newY : y).sort();
+               setSettings({...settings, years: updatedYears});
+               if (selectedYear === oldY) setSelectedYear(newY);
+            } else if (actionFunc === 'editSectionWebApp') {
+               const oldName = args[0];
+               const newName = args[1];
+               const updatedSections = settings.sections.map(s => s === oldName ? newName : s);
+               const updatedLocations = settings.locations.map(l => l.section === oldName ? { ...l, section: newName } : l);
+               setSettings({...settings, sections: updatedSections, locations: updatedLocations});
+               if (sectionFilter === oldName) setSectionFilter(newName);
+            } else if (actionFunc === 'editOemWebApp') {
+               const oldName = args[0];
+               const newName = args[1];
+               const updatedOems = settings.oems.map(o => o === oldName ? newName : o);
+               const updatedStaff = settings.staff.map(s => s.oem === oldName ? { ...s, oem: newName } : s);
+               setSettings({...settings, oems: updatedOems, staff: updatedStaff});
+            } else if (actionFunc === 'deleteOemWebApp') {
+               const updatedOems = settings.oems.filter(o => o !== args[0]);
+               setSettings({...settings, oems: updatedOems});
+            } else if (actionFunc === 'addOemWebApp') {
+               setSettings({...settings, oems: [...(settings.oems || []), args[0]]});
+            } else if (actionFunc === 'updateVisibleMonthsWebApp') {
+               const y = args[0];
+               const mArray = args[1];
+               setSettings({...settings, visibleMonths: { ...(settings.visibleMonths || {}), [y]: mArray }});
+            }
+            setIsAdminUpdating(false); 
+          }, 800);
+        }
+      };
+      if (loading && data.length === 0) {
+        return <div className="min-h-screen flex items-center justify-center text-blue-600 font-medium text-lg"><div className="animate-spin rounded-full h-8 w-8 border-b-2 border-blue-600 mr-3"></div> Loading Dashboard...</div>;
+      }
+      if (error) return <div className="p-8 text-red-600 bg-red-50 dark:bg-red-900/20 m-8 rounded-xl border border-red-200 dark:border-red-800/50 shadow-sm">{error}</div>;
+      const allowedUploadStaff = getAllowedStaff();
+      // Group the allowed staff by their OEM to render neatly in the modal
+      const oemsPresent = [...new Set(allowedUploadStaff.map(s => s.oem || 'Medha'))];
+      return (
+        <div className="min-h-screen p-4 md:p-8 text-slate-800 dark:text-slate-200">
+          <div className="max-w-7xl mx-auto space-y-6">
+            {/* Header */}
+            <div className="flex flex-col md:flex-row justify-between items-start md:items-end gap-6 bg-white dark:bg-slate-800 p-6 rounded-2xl shadow-sm border border-slate-200 dark:border-slate-700 relative overflow-hidden transition-colors">
+              <div>
+                <div className="flex items-center gap-3">
+                  <h1 className="text-3xl font-extrabold text-slate-900 dark:text-white tracking-tight transition-colors">BRC Division Kavach Site maintenance</h1>
+                  <div className="flex items-center gap-1.5 px-2.5 py-1 bg-green-50 dark:bg-green-900/30 border border-green-100 dark:border-green-800/50 rounded-full" title="Dashboard auto-updates every 10 seconds">
+                    <span className="relative flex h-2.5 w-2.5">
+                      <span className="animate-ping absolute inline-flex h-full w-full rounded-full bg-green-400 opacity-75"></span>
+                      <span className="relative inline-flex rounded-full h-2.5 w-2.5 bg-green-500 dark:bg-green-400"></span>
+                    </span>
+                    <span className="text-[10px] text-green-700 dark:text-green-400 font-bold uppercase tracking-wider">Live</span>
+                    <span className="text-[10px] text-green-600 dark:text-green-500 font-bold ml-1">{refreshCountdown}s</span>
+                  </div>
+                </div>
+                <p className="text-slate-500 dark:text-slate-400 mt-1 font-medium transition-colors">Monitoring {filteredData.length} locations across {displayedMonths.length} active months</p>
+                {!isGAS && <span className="inline-block mt-2 px-2 py-1 bg-yellow-100 dark:bg-yellow-900/30 text-yellow-800 dark:text-yellow-400 text-xs rounded border border-yellow-200 dark:border-yellow-800/50 transition-colors">Preview Mode</span>}
+              </div>
+              <div className="flex flex-wrap gap-3 relative z-10">
+                <div className="bg-emerald-50 dark:bg-emerald-900/20 px-5 py-3 rounded-xl border border-emerald-100 dark:border-emerald-800/50 flex items-center gap-3 min-w-[140px] transition-colors">
+                  <div className="bg-emerald-100 dark:bg-emerald-900/50 p-2 rounded-lg text-emerald-600 dark:text-emerald-400"><Icons.Check/></div>
+                  <div><p className="text-[10px] text-emerald-600 dark:text-emerald-400 font-bold uppercase tracking-wider">Completed</p><p className="text-2xl font-black text-emerald-800 dark:text-emerald-300 leading-none">{calculatedStats.done}</p></div>
+                </div>
+                <div className="bg-amber-50 dark:bg-amber-900/20 px-5 py-3 rounded-xl border border-amber-100 dark:border-amber-800/50 flex items-center gap-3 min-w-[140px] transition-colors">
+                  <div className="bg-amber-100 dark:bg-amber-900/50 p-2 rounded-lg text-amber-600 dark:text-amber-400"><Icons.Alert/></div>
+                  <div><p className="text-[10px] text-amber-600 dark:text-amber-400 font-bold uppercase tracking-wider">Needs Review</p><p className="text-2xl font-black text-amber-800 dark:text-amber-300 leading-none">{calculatedStats.review}</p></div>
+                </div>
+                <div className="bg-slate-50 dark:bg-slate-700/50 px-5 py-3 rounded-xl border border-slate-200 dark:border-slate-600 flex items-center gap-3 min-w-[140px] transition-colors">
+                  <div className="bg-slate-200 dark:bg-slate-600 p-2 rounded-lg text-slate-500 dark:text-slate-300"><Icons.Upload/></div>
+                  <div><p className="text-[10px] text-slate-500 dark:text-slate-400 font-bold uppercase tracking-wider">Pending</p><p className="text-2xl font-black text-slate-700 dark:text-slate-200 leading-none">{calculatedStats.pending}</p></div>
+                </div>
+              </div>
+            </div>
+            {/* Toolbar */}
+            <div className="flex flex-col md:flex-row justify-between items-center gap-4 bg-white dark:bg-slate-800 p-3 px-5 rounded-xl border border-slate-200 dark:border-slate-700 shadow-sm transition-colors">
+              <div className="flex flex-wrap items-center gap-4 w-full md:w-auto">
+                <div className="flex items-center gap-2 border-r border-slate-200 dark:border-slate-700 pr-4">
+                  <span className="text-sm font-bold text-slate-500 dark:text-slate-400 uppercase tracking-wider">Year:</span>
+                  <select className="bg-transparent dark:bg-slate-800 text-sm font-bold text-blue-700 dark:text-blue-400 border border-slate-200 dark:border-slate-600 rounded p-1 focus:ring-0 cursor-pointer outline-none shadow-sm transition-colors" value={selectedYear} onChange={(e) => setSelectedYear(parseInt(e.target.value))}>
+                    {settings.years.map(y => <option key={y} value={y} className="bg-white dark:bg-slate-800 text-slate-900 dark:text-slate-100">{y}</option>)}
+                  </select>
+                </div>
+                <div className="flex items-center gap-2 border-r border-slate-200 dark:border-slate-700 pr-4">
+                  <span className="text-sm font-bold text-slate-500 dark:text-slate-400 uppercase tracking-wider">Section:</span>
+                  <select className="bg-transparent dark:bg-slate-800 text-sm font-semibold text-slate-700 dark:text-slate-200 border-none focus:ring-0 cursor-pointer outline-none rounded" value={sectionFilter} onChange={(e) => setSectionFilter(e.target.value)}>
+                    <option value="All" className="bg-white dark:bg-slate-800 text-slate-900 dark:text-slate-100">All Sections</option>
+                    {(settings.sections || []).map(s => <option key={s} value={s} className="bg-white dark:bg-slate-800 text-slate-900 dark:text-slate-100">{s}</option>)}
+                  </select>
+                </div>
+                <div className="flex items-center gap-2">
+                  <Icons.Filter />
+                  <select className="bg-transparent dark:bg-slate-800 text-sm font-semibold text-slate-700 dark:text-slate-200 border-none focus:ring-0 cursor-pointer outline-none rounded" value={filter} onChange={(e) => setFilter(e.target.value)}>
+                    <option value="All" className="bg-white dark:bg-slate-800 text-slate-900 dark:text-slate-100">All Types</option>
+                    <option value="Stations (SKAVACH)" className="bg-white dark:bg-slate-800 text-slate-900 dark:text-slate-100">Stations (SKAVACH)</option>
+                    <option value="RIU Locations" className="bg-white dark:bg-slate-800 text-slate-900 dark:text-slate-100">RIU Locations</option>
+                  </select>
+                </div>
+              </div>
+              <div className="flex items-center gap-5 text-xs font-semibold w-full md:w-auto justify-between md:justify-end">
+                 <div className="flex items-center gap-1.5 hidden md:flex"><span className="w-3 h-3 rounded-full bg-slate-100 dark:bg-slate-700 border border-slate-300 dark:border-slate-500"></span> <span className="text-slate-500 dark:text-slate-400">Pending</span></div>
+                 <div className="flex items-center gap-1.5 hidden md:flex"><span className="w-3 h-3 rounded-full bg-emerald-100 dark:bg-emerald-900 border border-emerald-300 dark:border-emerald-700"></span> <span className="text-emerald-700 dark:text-emerald-400">Done</span></div>
+                 <div className="flex items-center gap-1.5 hidden md:flex"><span className="w-3 h-3 rounded-full bg-amber-100 dark:bg-amber-900 border border-amber-300 dark:border-amber-700"></span> <span className="text-amber-700 dark:text-amber-400">Comments</span></div>
+                 <div className="flex items-center">
+                   {isAdmin && <button onClick={openAdminPanel} className="px-3 py-1.5 bg-slate-800 dark:bg-slate-700 hover:bg-slate-700 dark:hover:bg-slate-600 text-white rounded shadow-sm flex items-center transition-colors"><Icons.Settings /> Admin Settings</button>}
+                   {/* Dark Mode Toggle */}
+                   <button 
+                      onClick={() => setDarkMode(!darkMode)} 
+                      className="ml-3 p-1.5 text-slate-500 hover:text-slate-700 dark:text-slate-400 dark:hover:text-slate-200 bg-slate-100 dark:bg-slate-700 rounded-lg border border-slate-200 dark:border-slate-600 transition-colors shadow-sm"
+                      title="Toggle Dark Mode"
+                    >
+                      {darkMode ? <Icons.Sun /> : <Icons.Moon />}
+                    </button>
+                 </div>
+              </div>
+            </div>
+            {/* Data Table */}
+            <div className="bg-white dark:bg-slate-800 border border-slate-200 dark:border-slate-700 rounded-2xl shadow-sm overflow-hidden transition-colors">
+              <div className="overflow-x-auto table-container">
+                <table className="w-full text-sm text-left whitespace-nowrap">
+                  <thead className="text-xs text-slate-500 dark:text-slate-400 uppercase bg-slate-50 dark:bg-slate-800/80 border-b border-slate-200 dark:border-slate-700">
+                    <tr>
+                      <th className="px-5 py-4 font-bold tracking-wider sticky-col bg-slate-50 dark:bg-slate-900 transition-colors">Location Name</th>
+                      {displayedMonths.map(m => <th key={m} className="px-4 py-4 font-bold tracking-wider text-center">{m}</th>)}
+                    </tr>
+                  </thead>
+                  <tbody className="divide-y divide-slate-100 dark:divide-slate-700/50">
+                    {filteredData.map((loc) => (
+                      <tr key={loc.rowIndex} className="hover:bg-slate-50/80 dark:hover:bg-slate-700/50 transition-colors group">
+                        <td className="px-5 py-3 sticky-col bg-white dark:bg-slate-800 group-hover:bg-slate-50/80 dark:group-hover:bg-slate-700/80 transition-colors">
+                          <div className="font-bold text-slate-800 dark:text-slate-200">{loc.name}</div>
+                          <div className="text-[10px] font-bold text-slate-400 dark:text-slate-500 uppercase tracking-wider">{loc.type} • {loc.section}</div>
+                        </td>
+                        {loc.months.filter(m => displayedMonths.includes(m.month)).map(m => (
+                          <td key={m.colIndex} className="px-2 py-2">
+                            <button onClick={() => handleCellClick(loc, m)} className={`w-full h-11 rounded-lg flex items-center justify-center transition-all duration-200 border shadow-sm ${ m.status === 'Done' ? 'bg-emerald-50/50 dark:bg-emerald-900/20 border-emerald-200 dark:border-emerald-800/50 text-emerald-600 dark:text-emerald-400 hover:bg-emerald-100 dark:hover:bg-emerald-900/40' : m.status === 'Review' ? 'bg-amber-50/50 dark:bg-amber-900/20 border-amber-200 dark:border-amber-800/50 text-amber-600 dark:text-amber-400 hover:bg-amber-100 dark:hover:bg-amber-900/40' : 'bg-slate-50 dark:bg-slate-800/50 border-slate-200 dark:border-slate-700 text-slate-400 dark:text-slate-500 hover:bg-blue-50 dark:hover:bg-blue-900/20 hover:border-blue-300 dark:hover:border-blue-800 hover:text-blue-600 dark:hover:text-blue-400 border-dashed hover:border-solid' }`}>
+                              {m.status === 'Done' ? <Icons.Check /> : m.status === 'Review' ? <Icons.Alert /> : <Icons.Upload />}
+                            </button>
+                          </td>
+                        ))}
+                      </tr>
+                    ))}
+                    {filteredData.length === 0 && <tr><td colSpan="13" className="px-5 py-10 text-center text-slate-500 dark:text-slate-400">No locations found for this filter.</td></tr>}
+                  </tbody>
+                </table>
+              </div>
+            </div>
+          </div>
+          {/* Admin Panel */}
+          {showAdminPanel && (
+            <div className="fixed inset-0 bg-slate-900/60 backdrop-blur-sm flex items-center justify-center p-4 z-[60]">
+              <div className="bg-white dark:bg-slate-800 rounded-2xl w-full max-w-4xl h-[85vh] shadow-2xl overflow-hidden flex flex-col transition-colors border border-slate-200 dark:border-slate-700">
+                <div className="px-6 py-4 bg-slate-800 dark:bg-slate-900 flex justify-between items-center text-white">
+                  <h2 className="text-xl font-bold flex items-center"><Icons.Settings /> Administrator Panel</h2>
+                  <button onClick={() => setShowAdminPanel(false)} className="hover:text-slate-300"><svg className="w-6 h-6" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path strokeLinecap="round" strokeLinejoin="round" strokeWidth="2" d="M6 18L18 6M6 6l12 12"></path></svg></button>
+                </div>
+                <div className="flex border-b border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800/50 overflow-x-auto">
+                  {['Logs', 'Years', 'Months', 'Sections', 'OEMs', 'Locations', 'OEM Staff'].map(t => (
+                    <button key={t} onClick={() => { setAdminTab(t); if(t === 'Logs') fetchLogs(); }} className={`px-6 py-3 font-semibold text-sm whitespace-nowrap ${adminTab === t ? 'bg-white dark:bg-slate-800 border-b-2 border-blue-600 text-blue-600 dark:text-blue-400' : 'text-slate-500 dark:text-slate-400 hover:text-slate-700 dark:hover:text-slate-200'}`}>
+                      {t}
+                    </button>
+                  ))}
+                </div>
+                <div className="p-6 overflow-y-auto flex-1 bg-slate-50/50 dark:bg-slate-900/30">
+                  {adminTab === 'Logs' && (
+                    <div className="space-y-4">
+                       <div className="flex justify-between items-center mb-4">
+                         <h3 className="font-bold text-slate-800 dark:text-slate-200">Activity Logs (Last 100)</h3>
+                         <button onClick={fetchLogs} className="text-sm text-blue-600 dark:text-blue-400 hover:text-blue-800 dark:hover:text-blue-300 font-medium">Refresh Logs</button>
+                       </div>
+                       <div className="bg-white dark:bg-slate-800 rounded-xl border border-slate-200 dark:border-slate-700 overflow-hidden shadow-sm">
+                        <table className="w-full text-sm text-left">
+                          <thead className="bg-slate-100 dark:bg-slate-700/50 text-slate-600 dark:text-slate-300 border-b border-slate-200 dark:border-slate-700"><tr><th className="p-3">Timestamp</th><th className="p-3">User</th><th className="p-3">Action</th><th className="p-3">Details</th></tr></thead>
+                          <tbody>
+                            {logs.length === 0 ? <tr><td colSpan="4" className="p-4 text-center text-slate-500 dark:text-slate-400">No logs found.</td></tr> : logs.map((log, idx) => (
+                                 <tr key={idx} className="border-b border-slate-50 dark:border-slate-700/50 hover:bg-slate-50 dark:hover:bg-slate-700/50">
+                                   <td className="p-3 text-slate-500 dark:text-slate-400 whitespace-nowrap">{log.timestamp}</td><td className="p-3 font-medium text-slate-700 dark:text-slate-300">{log.user}</td>
+                                   <td className="p-3"><span className={`px-2 py-1 rounded text-xs font-bold ${ log.action === 'UPLOAD' ? 'bg-green-100 text-green-700 dark:bg-green-900/30 dark:text-green-400' : log.action === 'DELETE' ? 'bg-red-100 text-red-700 dark:bg-red-900/30 dark:text-red-400' : log.action === 'REJECT' ? 'bg-amber-100 text-amber-700 dark:bg-amber-900/30 dark:text-amber-400' : log.action === 'ACCEPT' ? 'bg-blue-100 text-blue-700 dark:bg-blue-900/30 dark:text-blue-400' : 'bg-slate-100 text-slate-700 dark:bg-slate-700 dark:text-slate-300'}`}>{log.action}</span></td>
+                                   <td className="p-3 text-slate-600 dark:text-slate-400">{log.details}</td>
+                                 </tr>
+                               ))}
+                          </tbody>
+                        </table>
+                      </div>
+                    </div>
+                  )}
+                  {adminTab === 'Years' && (
+                    <div className="space-y-6 max-w-xl mx-auto">
+                      <div className="bg-white dark:bg-slate-800 p-5 rounded-xl border border-slate-200 dark:border-slate-700 shadow-sm">
+                        <h3 className="font-bold text-slate-800 dark:text-slate-200 mb-4">Available Dashboard Years</h3>
+                        <div className="flex flex-wrap gap-3 mb-6">
+                          {settings.years.map(y => (
+                            <div key={y} className="flex items-center bg-slate-100 dark:bg-slate-700/50 border border-slate-200 dark:border-slate-600 rounded-lg overflow-hidden shadow-sm group">
+                              <span className="px-4 py-2 font-bold text-slate-700 dark:text-slate-300">{y}</span>
+                              <button disabled={isAdminUpdating} onClick={() => { const newY = prompt(`Enter new year to replace '${y}':`, y); if (newY && parseInt(newY) && parseInt(newY) !== y) { handleAdminAction('editYearWebApp', y, parseInt(newY)); } }} className="px-3 py-2 border-l border-slate-200 dark:border-slate-600 text-blue-500 dark:text-blue-400 hover:text-blue-700 dark:hover:text-blue-300 hover:bg-blue-50 dark:hover:bg-blue-900/20 transition-colors disabled:opacity-50" title="Edit Year"><Icons.Edit /></button>
+                              <button disabled={isAdminUpdating || settings.years.length <= 1} onClick={() => { if(confirm(`Are you sure you want to remove ${y}?`)) handleAdminAction('deleteYearWebApp', y); }} className="px-3 py-2 border-l border-slate-200 dark:border-slate-600 text-slate-400 dark:text-slate-500 hover:text-red-600 dark:hover:text-red-400 hover:bg-red-50 dark:hover:bg-red-900/20 transition-colors disabled:opacity-50" title="Delete Year"><svg className="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path strokeLinecap="round" strokeLinejoin="round" strokeWidth="2" d="M6 18L18 6M6 6l12 12"></path></svg></button>
+                            </div>
+                          ))}
+                        </div>
+                        <h4 className="text-sm font-bold text-slate-700 dark:text-slate-300 mb-2">Add New Year</h4>
+                        <div className="flex gap-3">
+                          <input type="number" value={newYear} onChange={e=>setNewYear(e.target.value)} placeholder="e.g. 2025" className="flex-1 border border-slate-300 dark:border-slate-600 bg-white dark:bg-slate-900 text-slate-900 dark:text-white rounded-lg p-2.5 focus:ring-blue-500 outline-none" />
+                          <button disabled={isAdminUpdating || !newYear} onClick={() => handleAdminAction('addYearWebApp', newYear)} className="px-6 bg-blue-600 text-white font-bold rounded-lg hover:bg-blue-700 disabled:opacity-50">Add Year</button>
+                        </div>
+                      </div>
+                    </div>
+                  )}
+                  {/* NEW MONTHS TAB */}
+                  {adminTab === 'Months' && (
+                    <div className="space-y-6 max-w-xl mx-auto">
+                      <div className="bg-white dark:bg-slate-800 p-5 rounded-xl border border-slate-200 dark:border-slate-700 shadow-sm">
+                        <div className="flex justify-between items-center mb-2">
+                           <h3 className="font-bold text-slate-800 dark:text-slate-200">Visible Months</h3>
+                           <select className="bg-slate-50 dark:bg-slate-900 text-sm font-bold text-blue-700 dark:text-blue-400 border border-slate-200 dark:border-slate-600 rounded px-2 py-1 outline-none shadow-sm cursor-pointer" value={adminMonthsYear} onChange={handleAdminMonthYearChange}>
+                              {settings.years.map(y => <option key={y} value={y} className="bg-white dark:bg-slate-800 text-slate-900 dark:text-slate-100">{y}</option>)}
+                           </select>
+                        </div>
+                        <p className="text-sm text-slate-500 dark:text-slate-400 mb-5">Select which months should be displayed on the dashboard for <b>{adminMonthsYear}</b>. Hiding a month does not delete its data.</p>
+                        <div className="grid grid-cols-2 md:grid-cols-3 gap-4 mb-6">
+                          {MONTHS.map(m => (
+                            <label key={m} className="flex items-center gap-2 cursor-pointer p-2 rounded hover:bg-slate-50 dark:hover:bg-slate-700/50 transition-colors border border-transparent hover:border-slate-200 dark:hover:border-slate-600">
+                              <input type="checkbox" 
+                                checked={visibleMonthsForm.includes(m)} 
+                                onChange={(e) => {
+                                  if(e.target.checked) {
+                                    const newForm = [...visibleMonthsForm, m];
+                                    newForm.sort((a,b) => MONTHS.indexOf(a) - MONTHS.indexOf(b));
+                                    setVisibleMonthsForm(newForm);
+                                  } else {
+                                    setVisibleMonthsForm(visibleMonthsForm.filter(x => x !== m));
+                                  }
+                                }}
+                                className="w-4 h-4 text-blue-600 rounded border-slate-300 dark:border-slate-600 focus:ring-blue-500 bg-white dark:bg-slate-900"
+                              />
+                              <span className="text-sm font-semibold text-slate-700 dark:text-slate-300">{m}</span>
+                            </label>
+                          ))}
+                        </div>
+                        <button disabled={isAdminUpdating || visibleMonthsForm.length === 0} onClick={() => handleAdminAction('updateVisibleMonthsWebApp', adminMonthsYear, visibleMonthsForm)} className="w-full py-2.5 bg-blue-600 text-white font-bold rounded-lg hover:bg-blue-700 disabled:opacity-50">Save Display Settings for {adminMonthsYear}</button>
+                      </div>
+                    </div>
+                  )}
+                  {adminTab === 'Sections' && (
+                    <div className="space-y-6 max-w-xl mx-auto">
+                      <div className="bg-white dark:bg-slate-800 p-5 rounded-xl border border-slate-200 dark:border-slate-700 shadow-sm">
+                        <h3 className="font-bold text-slate-800 dark:text-slate-200 mb-4">Available Sections</h3>
+                        <div className="flex flex-wrap gap-3 mb-6">
+                          {(settings.sections || []).map(s => (
+                            <div key={s} className="flex items-center bg-slate-100 dark:bg-slate-700/50 border border-slate-200 dark:border-slate-600 rounded-lg overflow-hidden shadow-sm group">
+                              <span className="px-4 py-2 font-bold text-slate-700 dark:text-slate-300">{s}</span>
+                              <button disabled={isAdminUpdating} onClick={() => { const newName = prompt(`Enter new name for section '${s}':`, s); if (newName && newName.trim() !== '' && newName.trim() !== s) { handleAdminAction('editSectionWebApp', s, newName.trim()); } }} className="px-3 py-2 border-l border-slate-200 dark:border-slate-600 text-blue-500 dark:text-blue-400 hover:text-blue-700 dark:hover:text-blue-300 hover:bg-blue-50 dark:hover:bg-blue-900/20 transition-colors disabled:opacity-50" title="Edit Section"><Icons.Edit /></button>
+                              <button disabled={isAdminUpdating || settings.sections.length <= 1} onClick={() => { if(confirm(`Are you sure you want to delete ${s}?`)) handleAdminAction('deleteSectionWebApp', s); }} className="px-3 py-2 border-l border-slate-200 dark:border-slate-600 text-slate-400 dark:text-slate-500 hover:text-red-600 dark:hover:text-red-400 hover:bg-red-50 dark:hover:bg-red-900/20 transition-colors disabled:opacity-50"><svg className="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path strokeLinecap="round" strokeLinejoin="round" strokeWidth="2" d="M6 18L18 6M6 6l12 12"></path></svg></button>
+                            </div>
+                          ))}
+                        </div>
+                        <h4 className="text-sm font-bold text-slate-700 dark:text-slate-300 mb-2">Add New Section</h4>
+                        <div className="flex gap-3">
+                          <input type="text" value={newSection} onChange={e=>setNewSection(e.target.value)} placeholder="e.g. ADI-GDA" className="flex-1 border border-slate-300 dark:border-slate-600 bg-white dark:bg-slate-900 text-slate-900 dark:text-white rounded-lg p-2.5 focus:ring-blue-500 outline-none" />
+                          <button disabled={isAdminUpdating || !newSection} onClick={() => handleAdminAction('addSectionWebApp', newSection)} className="px-6 bg-blue-600 text-white font-bold rounded-lg hover:bg-blue-700 disabled:opacity-50">Add Section</button>
+                        </div>
+                      </div>
+                    </div>
+                  )}
+                  {adminTab === 'OEMs' && (
+                    <div className="space-y-6 max-w-xl mx-auto">
+                      <div className="bg-white dark:bg-slate-800 p-5 rounded-xl border border-slate-200 dark:border-slate-700 shadow-sm">
+                        <h3 className="font-bold text-slate-800 dark:text-slate-200 mb-4">Available OEMs</h3>
+                        <div className="flex flex-wrap gap-3 mb-6">
+                          {(settings.oems || []).map(o => (
+                            <div key={o} className="flex items-center bg-slate-100 dark:bg-slate-700/50 border border-slate-200 dark:border-slate-600 rounded-lg overflow-hidden shadow-sm group">
+                              <span className="px-4 py-2 font-bold text-slate-700 dark:text-slate-300">{o}</span>
+                              <button disabled={isAdminUpdating} onClick={() => { const newName = prompt(`Enter new name for OEM '${o}':`, o); if (newName && newName.trim() !== '' && newName.trim() !== o) { handleAdminAction('editOemWebApp', o, newName.trim()); } }} className="px-3 py-2 border-l border-slate-200 dark:border-slate-600 text-blue-500 dark:text-blue-400 hover:text-blue-700 dark:hover:text-blue-300 hover:bg-blue-50 dark:hover:bg-blue-900/20 transition-colors disabled:opacity-50" title="Edit OEM"><Icons.Edit /></button>
+                              <button disabled={isAdminUpdating || (settings.oems || []).length <= 1} onClick={() => { if(confirm(`Are you sure you want to delete OEM ${o}? Note: Staff assigned to this OEM will need to be re-assigned.`)) handleAdminAction('deleteOemWebApp', o); }} className="px-3 py-2 border-l border-slate-200 dark:border-slate-600 text-slate-400 dark:text-slate-500 hover:text-red-600 dark:hover:text-red-400 hover:bg-red-50 dark:hover:bg-red-900/20 transition-colors disabled:opacity-50"><svg className="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path strokeLinecap="round" strokeLinejoin="round" strokeWidth="2" d="M6 18L18 6M6 6l12 12"></path></svg></button>
+                            </div>
+                          ))}
+                        </div>
+                        <h4 className="text-sm font-bold text-slate-700 dark:text-slate-300 mb-2">Add New OEM</h4>
+                        <div className="flex gap-3">
+                          <input type="text" value={newOem} onChange={e=>setNewOem(e.target.value)} placeholder="e.g. Siemens, Alstom" className="flex-1 border border-slate-300 dark:border-slate-600 bg-white dark:bg-slate-900 text-slate-900 dark:text-white rounded-lg p-2.5 focus:ring-blue-500 outline-none" />
+                          <button disabled={isAdminUpdating || !newOem} onClick={() => handleAdminAction('addOemWebApp', newOem)} className="px-6 bg-blue-600 text-white font-bold rounded-lg hover:bg-blue-700 disabled:opacity-50">Add OEM</button>
+                        </div>
+                      </div>
+                    </div>
+                  )}
+                  {adminTab === 'Locations' && (
+                    <div className="space-y-6">
+                      <div className="bg-white dark:bg-slate-800 p-5 rounded-xl border border-slate-200 dark:border-slate-700 shadow-sm flex flex-wrap gap-4 items-end">
+                        <div className="flex-1 min-w-[200px]">
+                          <label className="block text-sm font-bold text-slate-700 dark:text-slate-300 mb-1">New Location Name</label>
+                          <input type="text" value={newLocName} onChange={e=>setNewLocName(e.target.value)} placeholder="e.g. VADODARA (BRC)" className="w-full border border-slate-300 dark:border-slate-600 bg-white dark:bg-slate-900 text-slate-900 dark:text-white rounded-lg p-2 focus:ring-blue-500 outline-none" />
+                        </div>
+                        <div className="w-48">
+                          <label className="block text-sm font-bold text-slate-700 dark:text-slate-300 mb-1">Section</label>
+                          <select value={newLocSection} onChange={e=>setNewLocSection(e.target.value)} className="w-full border border-slate-300 dark:border-slate-600 bg-white dark:bg-slate-900 text-slate-900 dark:text-white rounded-lg p-2 focus:ring-blue-500 outline-none">
+                            {(settings.sections || []).map(s => <option key={s} value={s} className="bg-white dark:bg-slate-800 text-slate-900 dark:text-slate-100">{s}</option>)}
+                          </select>
+                        </div>
+                        <div className="w-48">
+                          <label className="block text-sm font-bold text-slate-700 dark:text-slate-300 mb-1">Type</label>
+                          <select value={newLocType} onChange={e=>setNewLocType(e.target.value)} className="w-full border border-slate-300 dark:border-slate-600 bg-white dark:bg-slate-900 text-slate-900 dark:text-white rounded-lg p-2 focus:ring-blue-500 outline-none">
+                            <option className="bg-white dark:bg-slate-800 text-slate-900 dark:text-slate-100">Stations (SKAVACH)</option>
+                            <option className="bg-white dark:bg-slate-800 text-slate-900 dark:text-slate-100">RIU Locations</option>
+                          </select>
+                        </div>
+                        <button disabled={isAdminUpdating || !newLocName} onClick={() => handleAdminAction('addLocationWebApp', newLocName, newLocType, newLocSection)} className="px-6 py-2 h-10 bg-blue-600 text-white font-bold rounded-lg hover:bg-blue-700 disabled:opacity-50">Add</button>
+                      </div>
+                      <div className="bg-white dark:bg-slate-800 rounded-xl border border-slate-200 dark:border-slate-700 overflow-hidden shadow-sm">
+                        <table className="w-full text-sm text-left">
+                          <thead className="bg-slate-100 dark:bg-slate-700/50 text-slate-600 dark:text-slate-300 border-b border-slate-200 dark:border-slate-700"><tr><th className="p-3">Location Name</th><th className="p-3">Section</th><th className="p-3">Type</th><th className="p-3 w-20">Action</th></tr></thead>
+                          <tbody>
+                            {settings.locations.map(loc => (
+                              <tr key={loc.name} className="border-b border-slate-50 dark:border-slate-700/50 hover:bg-slate-50 dark:hover:bg-slate-700/50">
+                                <td className="p-3 font-semibold text-slate-800 dark:text-slate-200">{loc.name}</td>
+                                <td className="p-3 text-slate-500 dark:text-slate-400">{loc.section || 'BRC-URN'}</td>
+                                <td className="p-3 text-slate-500 dark:text-slate-400">{loc.type}</td>
+                                <td className="p-3"><button disabled={isAdminUpdating} onClick={() => { if(confirm(`Delete ${loc.name}?`)) handleAdminAction('deleteLocationWebApp', loc.name) }} className="text-red-500 hover:bg-red-50 dark:hover:bg-red-900/20 p-2 rounded-lg transition-colors"><Icons.Trash/></button></td>
+                              </tr>
+                            ))}
+                          </tbody>
+                        </table>
+                      </div>
+                    </div>
+                  )}
+                  {adminTab === 'OEM Staff' && (
+                    <div className="space-y-6 max-w-4xl mx-auto">
+                      <div className="bg-white dark:bg-slate-800 p-5 rounded-xl border border-slate-200 dark:border-slate-700 shadow-sm">
+                        <h3 className="font-bold text-slate-800 dark:text-slate-200 mb-4">Manage OEM Staff Directory & Permissions</h3>
+                        {staffForm.map((s, i) => (
+                          <div key={i} className="flex flex-col gap-3 mb-4 p-4 bg-slate-50 dark:bg-slate-900/50 border border-slate-200 dark:border-slate-700 rounded-lg relative">
+                            <div className="flex flex-wrap gap-3">
+                              <div className="flex-1 min-w-[200px]"><label className="text-xs font-bold text-slate-500 dark:text-slate-400 block mb-1">Full Name</label><input type="text" value={s.name} onChange={e => {let newF=[...staffForm]; newF[i].name=e.target.value; setStaffForm(newF)}} className="w-full border border-slate-300 dark:border-slate-600 bg-white dark:bg-slate-900 text-slate-900 dark:text-white rounded p-2 text-sm" /></div>
+                              <div className="flex-1 min-w-[200px]"><label className="text-xs font-bold text-slate-500 dark:text-slate-400 block mb-1">Email Address</label><input type="email" value={s.email} onChange={e => {let newF=[...staffForm]; newF[i].email=e.target.value; setStaffForm(newF)}} className="w-full border border-slate-300 dark:border-slate-600 bg-white dark:bg-slate-900 text-slate-900 dark:text-white rounded p-2 text-sm" /></div>
+                              <div className="w-full md:w-auto flex flex-wrap gap-3">
+                                <div className="flex-1 min-w-[150px]"><label className="text-xs font-bold text-slate-500 dark:text-slate-400 block mb-1">OEM / Company</label>
+                                  <select value={s.oem || 'Medha'} onChange={e => {let newF=[...staffForm]; newF[i].oem=e.target.value; setStaffForm(newF)}} className="w-full border border-slate-300 dark:border-slate-600 bg-white dark:bg-slate-900 text-slate-900 dark:text-white rounded p-2 text-sm outline-none">
+                                    {(settings.oems || ['Medha']).map(o => <option key={o} value={o} className="bg-white dark:bg-slate-800 text-slate-900 dark:text-slate-100">{o}</option>)}
+                                  </select>
+                                </div>
+                                <div className="flex-1 min-w-[150px]"><label className="text-xs font-bold text-slate-500 dark:text-slate-400 block mb-1">Designation</label><input type="text" value={s.designation} onChange={e => {let newF=[...staffForm]; newF[i].designation=e.target.value; setStaffForm(newF)}} className="w-full border border-slate-300 dark:border-slate-600 bg-white dark:bg-slate-900 text-slate-900 dark:text-white rounded p-2 text-sm" /></div>
+                              </div>
+                            </div>
+                            <div className="w-full mt-2 pt-3 border-t border-slate-200 dark:border-slate-700/50 flex flex-wrap gap-4 items-center">
+                               <label className="flex items-center gap-1.5 text-sm cursor-pointer">
+                                 <input type="checkbox" checked={s.allowPin || false} onChange={e => { let newF=[...staffForm]; newF[i].allowPin=e.target.checked; setStaffForm(newF); }} className="w-4 h-4 text-blue-600 rounded border-slate-300 dark:border-slate-600 bg-white dark:bg-slate-900 focus:ring-blue-500" />
+                                 <span className="font-semibold text-slate-700 dark:text-slate-300">Enable PIN Login</span>
+                               </label>
+                               {s.allowPin && (
+                                 <div className="flex items-center gap-2">
+                                   <label className="text-xs font-bold text-slate-500 dark:text-slate-400">6-Digit PIN:</label>
+                                   <input type="text" maxLength="6" value={s.pin || ''} onChange={e => { let newF=[...staffForm]; newF[i].pin=e.target.value.replace(/\D/g, ''); setStaffForm(newF); }} className="w-24 border border-slate-300 dark:border-slate-600 bg-white dark:bg-slate-900 text-slate-900 dark:text-white rounded px-2 py-1 text-sm tracking-widest text-center outline-none focus:ring-2 focus:ring-blue-500" placeholder="123456" />
+                                 </div>
+                               )}
+                            </div>
+                            <div className="w-full mt-2 pt-3 border-t border-slate-200 dark:border-slate-700/50">
+                              <label className="text-xs font-bold text-slate-500 dark:text-slate-400 block mb-2">Assigned Sections (Can authorize Uploads/Deletes for these)</label>
+                              <div className="flex flex-wrap gap-4">
+                                <label className="flex items-center gap-1.5 text-sm cursor-pointer">
+                                  <input 
+                                    type="checkbox" 
+                                    checked={s.assignedSections?.includes('All') !== false && (s.assignedSections?.includes('All') || !s.assignedSections)} 
+                                    onChange={(e) => {
+                                      let newF = [...staffForm];
+                                      newF[i].assignedSections = e.target.checked ? ['All'] : [];
+                                      setStaffForm(newF);
+                                    }} 
+                                    className="w-4 h-4 text-blue-600 rounded border-slate-300 dark:border-slate-600 bg-white dark:bg-slate-900 focus:ring-blue-500"
+                                  /> 
+                                  <span className="font-semibold text-slate-700 dark:text-slate-300">All Sections</span>
+                                </label>
+                                {settings.sections.map(sec => (
+                                  <label key={sec} className="flex items-center gap-1.5 text-sm cursor-pointer">
+                                    <input 
+                                      type="checkbox" 
+                                      checked={!s.assignedSections?.includes('All') && s.assignedSections?.includes(sec)} 
+                                      onChange={(e) => {
+                                        let newF = [...staffForm];
+                                        let current = newF[i].assignedSections || ['All'];
+                                        if (current.includes('All')) current = []; 
+                                        if (e.target.checked) current.push(sec);
+                                        else current = current.filter(x => x !== sec);
+                                        newF[i].assignedSections = current;
+                                        setStaffForm(newF);
+                                      }}
+                                      className="w-4 h-4 text-blue-600 rounded border-slate-300 dark:border-slate-600 bg-white dark:bg-slate-900 focus:ring-blue-500"
+                                    /> 
+                                    <span className="text-slate-600 dark:text-slate-400">{sec}</span>
+                                  </label>
+                                ))}
+                              </div>
+                            </div>
+                            <button onClick={() => setStaffForm(staffForm.filter((_, idx)=>idx!==i))} className="absolute top-2 right-2 text-red-400 hover:text-red-600 dark:hover:text-red-400 bg-white dark:bg-slate-800 border border-red-100 dark:border-red-900/50 rounded-md p-1"><Icons.Trash/></button>
+                          </div>
+                        ))}
+                        <div className="flex justify-between mt-6 pt-4 border-t border-slate-200 dark:border-slate-700">
+                          <button onClick={() => setStaffForm([...staffForm, {name:'', email:'', designation:'', assignedSections:['All'], oem: settings.oems?.[0] || 'Medha', allowPin: false, pin: ''}])} className="flex items-center text-blue-600 dark:text-blue-400 font-bold hover:text-blue-800 dark:hover:text-blue-300"><Icons.Plus/> Add Person</button>
+                          <button disabled={isAdminUpdating} onClick={() => { let valid = staffForm.every(s => s.name.trim() && s.email.trim() && s.designation.trim() && (!s.allowPin || (s.allowPin && s.pin?.length === 6))); if(!valid) { alert("Fill all fields. PINs must be exactly 6 digits."); return; } handleAdminAction('updateStaffWebApp', staffForm); }} className="px-6 py-2 bg-emerald-600 text-white font-bold rounded-lg hover:bg-emerald-700 disabled:opacity-50 shadow-sm">Save Changes</button>
+                        </div>
+                      </div>
+                    </div>
+                  )}
+                </div>
+              </div>
+            </div>
+          )}
+          {/* Upload / View Modals */}
+          {modal.isOpen && (
+            <div className="fixed inset-0 bg-slate-900/60 backdrop-blur-sm flex items-center justify-center p-4 z-50 animate-in fade-in duration-200">
+              <div className="bg-white dark:bg-slate-800 rounded-2xl w-full max-w-md shadow-2xl overflow-hidden ring-1 ring-black/5 animate-in zoom-in-95 duration-200 flex flex-col max-h-[90vh] border border-slate-200 dark:border-slate-700">
+                <div className="px-6 py-4 border-b border-slate-100 dark:border-slate-700 bg-slate-50/50 dark:bg-slate-800 flex justify-between items-start shrink-0">
+                  <div>
+                    <h3 className="text-lg font-bold text-slate-900 dark:text-white">{modal.type === 'upload' ? 'Upload Report' : 'Report Details'}</h3>
+                    <p className="text-sm text-slate-500 dark:text-slate-400 mt-0.5">{modal.cellInfo.location.name} • <span className="font-semibold text-blue-600 dark:text-blue-400">{modal.cellInfo.month} {selectedYear}</span></p>
+                  </div>
+                  {!isProcessing && <button onClick={closeModal} className="text-slate-400 hover:text-slate-700 dark:hover:text-slate-200 bg-slate-100 dark:bg-slate-700 hover:bg-slate-200 dark:hover:bg-slate-600 p-1.5 rounded-full"><svg className="w-5 h-5" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path strokeLinecap="round" strokeLinejoin="round" strokeWidth="2" d="M6 18L18 6M6 6l12 12"></path></svg></button>}
+                </div>
+                {modal.type === 'upload' && (
+                  <div className="overflow-y-auto">
+                    <form onSubmit={handleUpload} className="p-6">
+                      <div className="mb-4">
+                        <label className="block text-sm font-bold text-slate-700 dark:text-slate-300 mb-2">Maintenance Document (PDF max 10MB) <span className="text-red-500">*</span></label>
+                        <input type="file" accept=".pdf" required={isGAS} disabled={isProcessing} onChange={(e) => { const file = e.target.files[0]; if (file) { if (file.type !== "application/pdf" && !file.name.toLowerCase().endsWith('.pdf')) { alert("Only PDF."); e.target.value = null; setUploadFile(null); return; } if (file.size > 10 * 1024 * 1024) { alert("Max 10 MB."); e.target.value = null; setUploadFile(null); return; } setUploadFile(file); } else setUploadFile(null); }} className="w-full text-sm text-slate-500 dark:text-slate-400 file:mr-4 file:py-2.5 file:px-4 file:rounded-lg file:border-0 file:text-sm file:font-semibold file:bg-blue-50 dark:file:bg-blue-900/30 file:text-blue-700 dark:file:text-blue-400 hover:file:bg-blue-100 dark:hover:file:bg-blue-900/50 border border-slate-200 dark:border-slate-700 rounded-lg bg-slate-50 dark:bg-slate-900 cursor-pointer focus:outline-none focus:ring-2 focus:ring-blue-500/20" />
+                      </div>
+                      <div className="mb-5">
+                        <label className="block text-sm font-bold text-slate-700 dark:text-slate-300 mb-2">VSWR Document (PDF max 10MB) <span className="font-normal text-slate-400 dark:text-slate-500 ml-1">(Optional)</span></label>
+                        <input type="file" accept=".pdf" disabled={isProcessing} onChange={(e) => { const file = e.target.files[0]; if (file) { if (file.type !== "application/pdf" && !file.name.toLowerCase().endsWith('.pdf')) { alert("Only PDF."); e.target.value = null; setVswrFile(null); return; } if (file.size > 10 * 1024 * 1024) { alert("Max 10 MB."); e.target.value = null; setVswrFile(null); return; } setVswrFile(file); } else setVswrFile(null); }} className="w-full text-sm text-slate-500 dark:text-slate-400 file:mr-4 file:py-2.5 file:px-4 file:rounded-lg file:border-0 file:text-sm file:font-semibold file:bg-purple-50 dark:file:bg-purple-900/30 file:text-purple-700 dark:file:text-purple-400 hover:file:bg-purple-100 dark:hover:file:bg-purple-900/50 border border-slate-200 dark:border-slate-700 rounded-lg bg-slate-50 dark:bg-slate-900 cursor-pointer focus:outline-none focus:ring-2 focus:ring-purple-500/20" />
+                      </div>
+                      <div className="mb-4"><label className="flex items-center gap-2 text-sm font-bold text-slate-700 dark:text-slate-300 cursor-pointer"><input type="checkbox" checked={allSigned} onChange={(e) => setAllSigned(e.target.checked)} className="w-4 h-4 text-blue-600 rounded border-slate-300 dark:border-slate-600 focus:ring-blue-500 bg-white dark:bg-slate-900" /> All pages are signed?</label></div>
+                      {!allSigned && <div className="mb-4 pl-4 border-l-2 border-amber-300 dark:border-amber-600 ml-1.5"><label className="block text-sm font-bold text-slate-700 dark:text-slate-300 mb-2">Page numbers not signed <span className="text-red-500">*</span></label><input type="text" required={!allSigned} value={unsignedPages} onChange={(e) => setUnsignedPages(e.target.value)} className="w-full border border-slate-200 dark:border-slate-700 rounded-lg p-2.5 text-sm focus:ring-2 focus:ring-blue-500 bg-slate-50 dark:bg-slate-900 text-slate-900 dark:text-white" placeholder="e.g., 2, 4, 5" /></div>}
+                      <div className="mb-4"><label className="block text-sm font-bold text-slate-700 dark:text-slate-300 mb-2">Railway Staff Present <span className="text-red-500">*</span></label>{railwayStaff.map((staff, idx) => (<div key={idx} className="flex items-center gap-2 mb-2"><input type="text" required={idx === 0} value={staff.name} onChange={(e) => { const newStaff = [...railwayStaff]; newStaff[idx].name = e.target.value; setRailwayStaff(newStaff); }} className="flex-1 w-1/2 border border-slate-200 dark:border-slate-700 rounded-lg p-2.5 text-sm focus:ring-2 focus:ring-blue-500 bg-slate-50 dark:bg-slate-900 text-slate-900 dark:text-white" placeholder="Name" /><input type="text" required={idx === 0} value={staff.designation} onChange={(e) => { const newStaff = [...railwayStaff]; newStaff[idx].designation = e.target.value; setRailwayStaff(newStaff); }} className="flex-1 w-1/2 border border-slate-200 dark:border-slate-700 rounded-lg p-2.5 text-sm focus:ring-2 focus:ring-blue-500 bg-slate-50 dark:bg-slate-900 text-slate-900 dark:text-white" placeholder="Designation" />{railwayStaff.length > 1 && <button type="button" onClick={() => setRailwayStaff(railwayStaff.filter((_, i) => i !== idx))} className="p-2.5 bg-red-50 dark:bg-red-900/30 text-red-600 dark:text-red-400 rounded-lg hover:bg-red-100 dark:hover:bg-red-900/50 border border-red-100 dark:border-red-800/50 flex-shrink-0"><Icons.Minus /></button>}{idx === railwayStaff.length - 1 && <button type="button" onClick={() => setRailwayStaff([...railwayStaff, { name: '', designation: '' }])} className="p-2.5 bg-blue-50 dark:bg-blue-900/30 text-blue-600 dark:text-blue-400 rounded-lg hover:bg-blue-100 dark:hover:bg-blue-900/50 border border-blue-100 dark:border-blue-800/50 flex-shrink-0"><Icons.Plus /></button>}</div>))}</div>
+                      <div className="mb-5">
+                        <label className="block text-sm font-bold text-slate-700 dark:text-slate-300 mb-2">OEM Staff Present (Requires Verification) <span className="text-red-500">*</span></label>
+                        <div className="space-y-4 p-4 border border-slate-200 dark:border-slate-700 rounded-lg bg-slate-50 dark:bg-slate-900/50">
+                          {getAllowedStaff().length === 0 ? (
+                            <p className="text-sm text-red-500 dark:text-red-400 font-medium">No OEM Staff are assigned to the <b>{modal.cellInfo.location.section}</b> section. An admin must update permissions.</p>
+                          ) : (
+                            oemsPresent.map(oemName => (
+                              <div key={oemName}>
+                                <h5 className="font-bold text-xs text-slate-400 dark:text-slate-500 uppercase tracking-wider mb-2 border-b border-slate-200 dark:border-slate-700 pb-1">{oemName}</h5>
+                                <div className="space-y-2">
+                                  {getAllowedStaff().filter(s => (s.oem || 'Medha') === oemName).map(staffObj => (
+                                    <div key={staffObj.name} className="flex flex-col gap-2">
+                                      <label className="flex items-center gap-3 cursor-pointer group">
+                                        <input type="checkbox" checked={oemStaff.includes(staffObj.name)} disabled={pendingOtpStaff !== null && pendingOtpStaff !== staffObj.name} onChange={(e) => { if (e.target.checked) { setPendingOtpStaff(staffObj.name); if (!staffObj.allowPin) handleSendOtp(staffObj.name); } else { setOemStaff(oemStaff.filter(name => name !== staffObj.name)); if(pendingOtpStaff === staffObj.name) { setPendingOtpStaff(null); setOtpTimer(0); setOtpExpiryTime(0); } } }} className="w-4 h-4 text-blue-600 rounded border-slate-300 dark:border-slate-600 focus:ring-blue-500 bg-white dark:bg-slate-800 disabled:opacity-50 cursor-pointer" />
+                                        <span className={`text-sm font-medium transition-colors ${(pendingOtpStaff !== null && pendingOtpStaff !== staffObj.name) ? 'text-slate-400 dark:text-slate-600' : 'text-slate-700 dark:text-slate-300 group-hover:text-slate-900 dark:group-hover:text-white'}`}>{staffObj.name} <span className="text-xs text-slate-400 dark:text-slate-500 font-normal">({staffObj.designation})</span></span>
+                                      </label>
+                                      {pendingOtpStaff === staffObj.name && (
+                                        <div className="ml-7 p-3 bg-white dark:bg-slate-800 border border-blue-100 dark:border-blue-900/50 rounded-lg shadow-sm animate-in fade-in slide-in-from-top-1">
+                                          <p className="text-xs text-slate-600 dark:text-slate-400 mb-3">
+                                            {staffObj.allowPin 
+                                              ? <span>Enter your 6-digit PIN, or request an OTP to <b>{maskEmail(staffObj.email)}</b>.</span>
+                                              : <span>An OTP has been sent to <b>{maskEmail(staffObj.email)}</b>.</span>
+                                            }
+                                          </p>
+                                          <div className="flex items-center gap-2">
+                                            <input type="text" maxLength="6" value={otpInput} onChange={(e) => setOtpInput(e.target.value.replace(/\D/g, ''))} className="w-24 border border-slate-200 dark:border-slate-700 rounded-md p-1.5 text-sm focus:ring-2 focus:ring-blue-500 bg-slate-50 dark:bg-slate-900 text-slate-900 dark:text-white text-center tracking-widest font-semibold" placeholder={staffObj.allowPin ? "PIN / OTP" : "000000"} />
+                                            <button type="button" onClick={handleVerifyOtp} disabled={otpInput.length !== 6 || (otpExpiryTime === 0 && !staffObj.allowPin)} className="px-3 py-1.5 bg-blue-600 text-white text-xs font-bold rounded-md hover:bg-blue-700 disabled:opacity-50">Verify</button>
+                                            <button type="button" onClick={() => { setPendingOtpStaff(null); setOtpInput(''); setOtpTimer(0); setOtpExpiryTime(0); }} className="px-3 py-1.5 bg-slate-100 dark:bg-slate-700 text-slate-600 dark:text-slate-300 text-xs font-bold rounded-md hover:bg-slate-200 dark:hover:bg-slate-600">Cancel</button>
+                                          </div>
+                                          {otpError && <p className="text-xs font-medium text-red-500 mt-1.5">{otpError}</p>}
+                                          <div className="mt-3 text-xs flex justify-between items-center">
+                                            <div>{isSendingOtp ? <span className="text-blue-500 font-medium">Sending...</span> : otpTimer > 0 ? <span className="text-slate-400 dark:text-slate-500">Resend in {otpTimer}s</span> : <button type="button" onClick={() => handleSendOtp(staffObj.name, true)} className="text-blue-600 dark:text-blue-400 hover:text-blue-800 dark:hover:text-blue-300 font-medium underline">{generatedOtp ? 'Resend OTP' : 'Send OTP to Email'}</button>}</div>
+                                            {!isSendingOtp && otpExpiryTime > 0 && <span className="text-amber-600 dark:text-amber-400 font-medium bg-amber-50 dark:bg-amber-900/30 px-2 py-0.5 rounded border border-amber-100 dark:border-amber-800/50">Expires in {Math.floor(otpExpiryTime / 60)}:{(otpExpiryTime % 60).toString().padStart(2, '0')}</span>}
+                                          </div>
+                                        </div>
+                                      )}
+                                    </div>
+                                  ))}
+                                </div>
+                              </div>
+                            ))
+                          )}
+                        </div>
+                        {oemStaff.length === 0 && !pendingOtpStaff && getAllowedStaff().length > 0 && <p className="text-xs text-amber-600 dark:text-amber-400 mt-1.5 font-medium">Please verify at least one OEM Staff member.</p>}
+                      </div>
+                      <div className="mb-6"><label className="block text-sm font-bold text-slate-700 dark:text-slate-300 mb-2">Comments (Optional)</label><textarea rows="3" disabled={isProcessing} value={comments} onChange={(e) => setComments(e.target.value)} className="w-full border border-slate-200 dark:border-slate-700 rounded-lg p-3 text-sm focus:ring-2 focus:ring-blue-500 bg-slate-50 dark:bg-slate-900 text-slate-900 dark:text-white placeholder:text-slate-400 dark:placeholder:text-slate-500" placeholder="Leave empty for 'Done' status..."></textarea></div>
+                      <button type="submit" disabled={isProcessing || (isGAS && !uploadFile)} className="w-full bg-blue-600 text-white font-bold py-3 px-4 rounded-xl hover:bg-blue-700 disabled:opacity-50 flex justify-center items-center shadow-sm">{isProcessing ? <><div className="animate-spin rounded-full h-5 w-5 border-b-2 border-white mr-2"></div> Processing...</> : 'Upload & Mark Complete'}</button>
+                    </form>
+                  </div>
+                )}
+                {/* Modal Body - VIEW MODE */}
+                {modal.type === 'view' && (
+                  <div className="p-6 overflow-y-auto">
+                    <div className="flex items-center gap-3 mb-6 p-4 rounded-xl border bg-slate-50 dark:bg-slate-900/50 border-slate-100 dark:border-slate-700/50"><div className={`p-2.5 rounded-lg ${modal.cellInfo.status === 'Done' ? 'bg-emerald-100 dark:bg-emerald-900/40 text-emerald-600 dark:text-emerald-400' : 'bg-amber-100 dark:bg-amber-900/40 text-amber-600 dark:text-amber-400'}`}>{modal.cellInfo.status === 'Done' ? <Icons.Check/> : <Icons.Alert/>}</div><div><div className="text-xs font-bold text-slate-400 dark:text-slate-500 uppercase tracking-wider mb-0.5">Current Status</div><div className={`font-bold text-lg leading-none ${modal.cellInfo.status === 'Done' ? 'text-emerald-700 dark:text-emerald-400' : 'text-amber-700 dark:text-amber-400'}`}>{modal.cellInfo.status === 'Done' ? 'Maintenance Completed' : 'Needs Review'}</div></div></div>
+                    <div className="space-y-5 mb-8">
+                      <div>
+                        <h4 className="text-xs font-bold text-slate-400 dark:text-slate-500 uppercase tracking-wider mb-2">Attached Documents</h4>
+                        <div className="flex flex-wrap gap-3">
+                          {modal.cellInfo.link && modal.cellInfo.link !== '#uploading...' ? (
+                             <a href={modal.cellInfo.link} target="_blank" className="inline-flex items-center text-sm font-semibold text-blue-600 dark:text-blue-400 hover:text-blue-800 dark:hover:text-blue-300 bg-blue-50 dark:bg-blue-900/20 hover:bg-blue-100 dark:hover:bg-blue-900/40 px-4 py-2.5 rounded-lg border border-blue-100 dark:border-blue-800/50 transition-colors"><Icons.File /><span className="ml-2">Maintenance</span><Icons.ExternalLink/></a>
+                          ) : modal.cellInfo.link === '#uploading...' ? (<span className="text-sm text-blue-500 dark:text-blue-400 italic animate-pulse">Syncing...</span>) : null}
+                          {modal.cellInfo.vswrLink && modal.cellInfo.vswrLink !== '#uploading...' ? (
+                             <a href={modal.cellInfo.vswrLink} target="_blank" className="inline-flex items-center text-sm font-semibold text-purple-600 dark:text-purple-400 hover:text-purple-800 dark:hover:text-purple-300 bg-purple-50 dark:bg-purple-900/20 hover:bg-purple-100 dark:hover:bg-purple-900/40 px-4 py-2.5 rounded-lg border border-purple-100 dark:border-purple-800/50 transition-colors"><Icons.File /><span className="ml-2">VSWR Report</span><Icons.ExternalLink/></a>
+                          ) : modal.cellInfo.vswrLink === '#uploading...' ? (<span className="text-sm text-purple-500 dark:text-purple-400 italic animate-pulse">Syncing...</span>) : null}
+                          {!modal.cellInfo.link && !modal.cellInfo.vswrLink && <span className="text-sm text-slate-500 dark:text-slate-400 italic">No files attached.</span>}
+                        </div>
+                      </div>
+                      {modal.cellInfo.reportDetails && (<div><h4 className="text-xs font-bold text-slate-400 dark:text-slate-500 uppercase tracking-wider mb-2">Report Details</h4><div className="bg-amber-50 dark:bg-amber-900/10 border border-amber-100 dark:border-amber-800/30 rounded-lg p-3 text-sm text-amber-900 dark:text-amber-200 leading-relaxed whitespace-pre-wrap">{modal.cellInfo.reportDetails}</div></div>)}
+                      {modal.cellInfo.comments && (<div><h4 className="text-xs font-bold text-slate-400 dark:text-slate-500 uppercase tracking-wider mb-2">Inspector Comments</h4><div className="bg-red-50 dark:bg-red-900/10 border border-red-100 dark:border-red-800/30 rounded-lg p-3 text-sm text-red-900 dark:text-red-200 leading-relaxed whitespace-pre-wrap">{modal.cellInfo.comments}</div></div>)}
+                    </div>
+                    {isAdmin && modal.cellInfo.status === 'Review' && (
+                      <button onClick={handleAccept} disabled={isProcessing} className="w-full mb-3 bg-emerald-50 dark:bg-emerald-900/20 text-emerald-700 dark:text-emerald-400 font-bold py-3 px-4 rounded-xl border border-emerald-200 dark:border-emerald-800/50 hover:bg-emerald-100 dark:hover:bg-emerald-900/40 disabled:opacity-50 flex items-center justify-center transition-colors">
+                        {isProcessing ? <><div className="animate-spin rounded-full h-4 w-4 border-b-2 border-emerald-700 dark:border-emerald-400 mr-2"></div> Processing...</> : <><Icons.Check /> <span className="ml-2">Accept Report & Mark Done</span></>}
+                      </button>
+                    )}
+                    {isAdmin && <button onClick={handleReject} disabled={isProcessing} className="w-full mb-3 bg-amber-50 dark:bg-amber-900/20 text-amber-700 dark:text-amber-400 font-bold py-3 px-4 rounded-xl border border-amber-200 dark:border-amber-800/50 hover:bg-amber-100 dark:hover:bg-amber-900/40 disabled:opacity-50 flex items-center justify-center transition-colors">{isProcessing ? <><div className="animate-spin rounded-full h-4 w-4 border-b-2 border-amber-700 dark:border-amber-400 mr-2"></div> Processing...</> : <><Icons.Ban /> <span className="ml-2">Reject & Request Re-upload</span></>}</button>}
+                    {deleteProcess ? (
+                      <div className="w-full bg-red-50 dark:bg-red-900/20 border border-red-200 dark:border-red-800/50 rounded-xl p-4 animate-in fade-in zoom-in-95">
+                        <h4 className="text-sm font-bold text-red-800 dark:text-red-400 mb-3 flex items-center"><Icons.Trash /> <span className="ml-1">Authorize Deletion</span></h4>
+                        {!expectedDeleteOtp && (!deleteSelectedStaff || !deleteSelectedStaff.allowPin) && deleteOtp.length === 0 ? (
+                          <div>
+                            <select className="w-full border border-slate-300 dark:border-slate-600 rounded-md p-2 text-sm mb-3 outline-none focus:ring-2 focus:ring-red-500 bg-white dark:bg-slate-900 text-slate-900 dark:text-white" value={deleteSelectedStaff?.name || ''} onChange={(e) => { setDeleteSelectedStaff(deleteAvailableStaff.find(s => s.name === e.target.value)); setDeleteOtp(''); setExpectedDeleteOtp(''); setDeleteOtpTimer(0); setDeleteOtpExpiry(0); setDeleteOtpError(''); }}>
+                              <option value="" disabled className="bg-white dark:bg-slate-800 text-slate-500 dark:text-slate-400">Select Staff</option>{deleteAvailableStaff.map(s => <option key={s.name} value={s.name} className="bg-white dark:bg-slate-800 text-slate-900 dark:text-slate-100">{s.name} ({s.designation})</option>)}
+                            </select>
+                            <div className="flex gap-2"><button onClick={() => handleSendDeleteOtp()} disabled={!deleteSelectedStaff || isSendingDeleteOtp} className="flex-1 bg-red-600 text-white text-sm font-bold py-2 rounded-md hover:bg-red-700 disabled:opacity-50 flex justify-center items-center">{isSendingDeleteOtp ? <span className="w-4 h-4 border-2 border-white border-t-transparent rounded-full animate-spin"></span> : 'Send OTP'}</button><button onClick={() => setDeleteProcess(false)} className="flex-1 bg-white dark:bg-slate-800 border border-slate-300 dark:border-slate-600 text-slate-700 dark:text-slate-300 text-sm font-bold py-2 rounded-md hover:bg-slate-50 dark:hover:bg-slate-700">Cancel</button></div>
+                          </div>
+                        ) : (
+                          <div>
+                            <select className="w-full border border-slate-300 dark:border-slate-600 rounded-md p-2 text-sm mb-3 outline-none focus:ring-2 focus:ring-red-500 bg-white dark:bg-slate-900 text-slate-900 dark:text-white" value={deleteSelectedStaff?.name || ''} onChange={(e) => { setDeleteSelectedStaff(deleteAvailableStaff.find(s => s.name === e.target.value)); setDeleteOtp(''); setExpectedDeleteOtp(''); setDeleteOtpTimer(0); setDeleteOtpExpiry(0); setDeleteOtpError(''); }}>
+                              <option value="" disabled className="bg-white dark:bg-slate-800 text-slate-500 dark:text-slate-400">Select Staff</option>{deleteAvailableStaff.map(s => <option key={s.name} value={s.name} className="bg-white dark:bg-slate-800 text-slate-900 dark:text-slate-100">{s.name} ({s.designation})</option>)}
+                            </select>
+                            {deleteSelectedStaff && (
+                              <div className="animate-in fade-in">
+                                <p className="text-xs text-slate-600 dark:text-slate-400 mb-2 mt-2">
+                                  {deleteSelectedStaff.allowPin 
+                                    ? <span>Enter your 6-digit PIN, or request an OTP to <b>{maskEmail(deleteSelectedStaff.email)}</b>.</span>
+                                    : <span>Please request an OTP to <b>{maskEmail(deleteSelectedStaff.email)}</b> to verify.</span>
+                                  }
+                                </p>
+                                <div className="flex gap-2">
+                                  <input type="text" maxLength="6" value={deleteOtp} onChange={(e) => setDeleteOtp(e.target.value.replace(/\D/g, ''))} className="w-full flex-1 border border-slate-300 dark:border-slate-600 rounded-md p-2 text-sm focus:ring-2 focus:ring-red-500 text-center tracking-widest font-semibold bg-white dark:bg-slate-900 text-slate-900 dark:text-white" placeholder={deleteSelectedStaff.allowPin ? "PIN / OTP" : "000000"} />
+                                  <button onClick={handleVerifyDeleteOtp} disabled={deleteOtp.length !== 6 || isProcessing} className="flex-1 bg-red-600 text-white text-sm font-bold py-2 rounded-md hover:bg-red-700 disabled:opacity-50 flex justify-center items-center">{isProcessing ? <span className="w-4 h-4 border-2 border-white border-t-transparent rounded-full animate-spin"></span> : 'Verify & Delete'}</button>
+                                  <button onClick={() => { setDeleteProcess(false); setExpectedDeleteOtp(''); setDeleteOtp(''); setDeleteOtpTimer(0); setDeleteOtpExpiry(0); }} className="flex-1 bg-white dark:bg-slate-800 border border-slate-300 dark:border-slate-600 text-slate-700 dark:text-slate-300 text-sm font-bold py-2 rounded-md hover:bg-slate-50 dark:hover:bg-slate-700">Cancel</button>
+                                </div>
+                                {deleteOtpError && <p className="text-xs font-medium text-red-600 dark:text-red-400 mt-1.5">{deleteOtpError}</p>}
+                                <div className="mt-3 text-xs flex justify-between items-center px-1">
+                                  <div>{isSendingDeleteOtp ? <span className="text-blue-500">Sending...</span> : deleteOtpTimer > 0 ? <span className="text-slate-500 dark:text-slate-400">Resend in {deleteOtpTimer}s</span> : <button onClick={() => handleSendDeleteOtp(true)} className="text-blue-600 dark:text-blue-400 hover:text-blue-800 dark:hover:text-blue-300 underline">{expectedDeleteOtp ? 'Resend OTP' : 'Send OTP to Email'}</button>}</div>
+                                  {!isSendingDeleteOtp && deleteOtpExpiry > 0 && <span className="text-amber-600 dark:text-amber-400 bg-amber-50 dark:bg-amber-900/30 px-2 py-0.5 rounded border border-amber-100 dark:border-amber-800/50">Expires in {Math.floor(deleteOtpExpiry / 60)}:{(deleteOtpExpiry % 60).toString().padStart(2, '0')}</span>}
+                                </div>
+                              </div>
+                            )}
+                          </div>
+                        )}
+                      </div>
+                    ) : ( <button onClick={initiateDeleteProcess} disabled={isProcessing} className="w-full bg-white dark:bg-slate-800 text-red-600 dark:text-red-400 font-bold py-3 px-4 rounded-xl border border-red-200 dark:border-red-800/50 hover:bg-red-50 dark:hover:bg-red-900/20 disabled:opacity-50 flex items-center justify-center transition-colors"><Icons.Trash /> Delete Report & Reset</button> )}
+                  </div>
+                )}
+              </div>
+            </div>
+          )}
+        </div>
+      );
+    }
+    const root = ReactDOM.createRoot(document.getElementById('root'));
+    root.render(<App />);
+  </script>
+</body>
+</html>

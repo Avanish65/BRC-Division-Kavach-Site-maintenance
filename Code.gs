@@ -1,0 +1,648 @@
+// ==========================================
+// 1. INITIALIZATION & SETUP
+// ==========================================
+function getSafeSpreadsheet() {
+  var ss = null;
+  try {
+    ss = SpreadsheetApp.getActiveSpreadsheet();
+    if (ss) {
+      PropertiesService.getScriptProperties().setProperty('BOUND_SS_ID', ss.getId());
+      return ss;
+    }
+  } catch(e) {}
+  try {
+    var id = PropertiesService.getScriptProperties().getProperty('BOUND_SS_ID');
+    if (id) return SpreadsheetApp.openById(id);
+  } catch(e) {}
+  throw new Error("Unable to access the Spreadsheet Database. Please ensure the script is bound to a Google Sheet.");
+}
+function ensureSettings() {
+  var scriptProps = PropertiesService.getScriptProperties();
+  var docProps = PropertiesService.getDocumentProperties();
+  var settingsStr = scriptProps.getProperty('APP_SETTINGS');
+  if (!settingsStr) {
+     try {
+       settingsStr = docProps.getProperty('APP_SETTINGS');
+       if (settingsStr) scriptProps.setProperty('APP_SETTINGS', settingsStr);
+     } catch(e) {}
+  }
+  var currentYear = new Date().getFullYear();
+  var settings;
+  var defaultMonths = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
+  if (!settingsStr) {
+    settings = {
+      years: [currentYear],
+      visibleMonths: {},
+      sections: ["BRC-URN", "CYI-GDA"],
+      oems: ["Medha", "Siemens", "Alstom", "Kyosan"],
+      staff: [
+        {name: "Dilip", email: "sharmamark29@gmail.com", designation: "SE/Medha", assignedSections: ["All"], oem: "Medha", allowPin: false, pin: ""},
+        {name: "Kalpesh", email: "sharmapushparamsuresh@gmail.com", designation: "Service Engineer", assignedSections: ["All"], oem: "Medha", allowPin: false, pin: ""},
+        {name: "Amit", email: "avanishsharmaramsuresh@gmail.com", designation: "Service Engineer", assignedSections: ["All"], oem: "Medha", allowPin: false, pin: ""}
+      ],
+      locations: []
+    };
+    settings.visibleMonths[currentYear] = defaultMonths;
+    var skavach = ["SURAT(ST)", "UTRAN(URN)", "KOSAD(KSE)", "GOTHANGAM(GTX)", "SAYAN(SYN)", "KIM(KIM)", "KOSAMBA JN(KSB)", "PANOLI(PAO)", "PANOLI-ANKLESHWAR", "ANKLESHWAR JN(AKV)", "ANKLESHWAR JN-BHARUCH JN", "BHARUCH JN(BH)", "CHAVAJ (CVJ)", "NABIPUR(NIU)", "VAREDIYA(VRE)", "PALEJ(PLJ)", "LAKODRA(LKD)", "MIYAGAM KARJAN(MYG)", "KASHIPURA SARAR(KSPR)", "ITOLA(ITA)", "VARNAMA(VRM)", "MAKARPURA(MPR)", "VISHVAMITRI(VS)", "VADODARA YARD (BRCY)"];
+    skavach.forEach(function(l) { settings.locations.push({name: l + " (SKAVACH)", type: "Stations (SKAVACH)", section: "BRC-URN"}) });
+    var riu = ["BRC-RRI", "Hut -42", "Hut-41", "Hut-40", "Hut-39", "MYG-OC-1", "MYG-OC-2", "Hut-37", "Hut-35", "Hut-34", "Hut-33", "Hut-32", "Hut-31", "BH-OC-A", "BH-OC-B", "Hut-23", "Hut-24", "Hut-20", "Hut-19", "Hut-17", "Hut-16", "Hut-13", "Hut-14", "Hut-12", "Hut-9", "Hut-10", "Hut-8", "Hut-7", "Hut-5", "Hut-1"];
+    riu.forEach(function(l) { settings.locations.push({name: l + " (RIU)", type: "RIU Locations", section: "BRC-URN"}) });
+    scriptProps.setProperty('APP_SETTINGS', JSON.stringify(settings));
+    var ss = getSafeSpreadsheet();
+    var oldSheet = ss.getSheetByName("Dashboard");
+    if (oldSheet) {
+      oldSheet.setName("Dashboard_" + currentYear);
+    } else {
+      buildDashboardSheet(currentYear, settings.locations);
+    }
+  } else {
+    settings = JSON.parse(settingsStr);
+    var updated = false;
+    if (!settings.visibleMonths || Array.isArray(settings.visibleMonths)) { 
+      var newVisibleMonths = {};
+      if (settings.years) {
+        settings.years.forEach(function(y) {
+          newVisibleMonths[y] = Array.isArray(settings.visibleMonths) ? settings.visibleMonths : defaultMonths;
+        });
+      }
+      settings.visibleMonths = newVisibleMonths; 
+      updated = true; 
+    }
+    if (!settings.sections) { settings.sections = ["BRC-URN", "CYI-GDA"]; updated = true; }
+    if (!settings.oems) { settings.oems = ["Medha"]; updated = true; }
+    if (settings.locations) {
+       settings.locations.forEach(function(loc) {
+          if (!loc.section) { loc.section = "BRC-URN"; updated = true; }
+       });
+    }
+    if (settings.staff) {
+       settings.staff.forEach(function(st) {
+          if (!st.assignedSections) { st.assignedSections = ["All"]; updated = true; }
+          if (!st.oem) { st.oem = "Medha"; updated = true; } 
+          if (typeof st.allowPin === 'undefined') { st.allowPin = false; updated = true; }
+          if (typeof st.pin === 'undefined') { st.pin = ""; updated = true; }
+       });
+    }
+    if (updated) {
+       scriptProps.setProperty('APP_SETTINGS', JSON.stringify(settings));
+    }
+  }
+  return settings;
+}
+// --- LOGGING SYSTEM ---
+function writeLog(action, details) {
+  try {
+    var ss = getSafeSpreadsheet();
+    var logSheet = ss.getSheetByName("ActivityLogs");
+    if (!logSheet) {
+      logSheet = ss.insertSheet("ActivityLogs");
+      logSheet.getRange("A1:D1").setValues([["Timestamp", "User Email", "Action", "Details"]]).setFontWeight("bold").setBackground("#f1f5f9");
+      logSheet.setFrozenRows(1);
+      logSheet.setColumnWidth(1, 150);
+      logSheet.setColumnWidth(2, 200);
+      logSheet.setColumnWidth(3, 100);
+      logSheet.setColumnWidth(4, 400);
+    }
+    var userEmail = Session.getActiveUser().getEmail() || "Unknown User";
+    var timestamp = new Date();
+    logSheet.insertRowAfter(1);
+    logSheet.getRange("A2:D2").setValues([[
+      Utilities.formatDate(timestamp, Session.getScriptTimeZone(), "dd MMM yyyy, hh:mm a"),
+      userEmail,
+      action,
+      details
+    ]]);
+    var maxLogs = 100;
+    var lastRow = logSheet.getLastRow();
+    if (lastRow > maxLogs + 1) {
+      logSheet.deleteRows(maxLogs + 2, lastRow - (maxLogs + 1));
+    }
+  } catch(e) {
+    Logger.log("Failed to write log: " + e.toString());
+  }
+}
+function getLogsWebApp() {
+  try {
+    var ss = getSafeSpreadsheet();
+    var logSheet = ss.getSheetByName("ActivityLogs");
+    if (!logSheet) return { success: true, logs: [] };
+    var lastRow = logSheet.getLastRow();
+    if (lastRow < 2) return { success: true, logs: [] };
+    var data = logSheet.getRange(2, 1, Math.min(100, lastRow - 1), 4).getValues();
+    var logs = data.map(function(row) {
+      return { timestamp: row[0], user: row[1], action: row[2], details: row[3] };
+    });
+    return { success: true, logs: logs };
+  } catch(e) {
+    return { success: false, error: e.toString() };
+  }
+}
+// ==========================================
+// 2. WEB APP ENTRY POINT
+// ==========================================
+function doGet(e) {
+  var template = HtmlService.createTemplateFromFile('Index');
+  try {
+    var settings = ensureSettings();
+    var currentYear = new Date().getFullYear();
+    if (settings.years.indexOf(currentYear) === -1) currentYear = settings.years[settings.years.length - 1];
+    template.initialData = JSON.stringify(getDashboardData(currentYear));
+  } catch (err) {
+    template.initialData = JSON.stringify({ success: false, error: err.toString() });
+  }
+  return template.evaluate()
+      .setTitle('BRC-URN Maintenance Dashboard')
+      .setXFrameOptionsMode(HtmlService.XFrameOptionsMode.ALLOWALL)
+      .addMetaTag('viewport', 'width=device-width, initial-scale=1');
+}
+// ==========================================
+// 3. FETCHING DATA
+// ==========================================
+function getDashboardData(year) {
+  try {
+    var settings = ensureSettings();
+    if (!year) year = new Date().getFullYear();
+    var activeUser = Session.getActiveUser().getEmail();
+    var effectiveUser = Session.getEffectiveUser().getEmail();
+    var isAdmin = (activeUser !== "" && activeUser === effectiveUser);
+    var userEmail = activeUser || "User Email Hidden";
+    var ss = getSafeSpreadsheet();
+    var sheetName = "Dashboard_" + year;
+    var sheet = ss.getSheetByName(sheetName);
+    if (!sheet && settings.years.indexOf(parseInt(year)) !== -1) {
+      buildDashboardSheet(year, settings.locations);
+      sheet = ss.getSheetByName(sheetName);
+    } else if (!sheet) {
+      return { success: false, error: "Data for year " + year + " does not exist." };
+    }
+    var lastRow = sheet.getLastRow();
+    var locationsData = [];
+    var stats = { done: 0, review: 0, pending: 0, total: 0 };
+    var months = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
+    if (lastRow >= 6) {
+      var dataRange = sheet.getRange(6, 1, lastRow - 5, 13);
+      var values = dataRange.getValues();
+      var notes = dataRange.getNotes();
+      for (var r = 0; r < values.length; r++) {
+        var locNameFull = values[r][0].toString();
+        var type = "Other";
+        var section = "BRC-URN"; 
+        for (var i=0; i<settings.locations.length; i++) {
+          if (settings.locations[i].name === locNameFull) {
+            type = settings.locations[i].type; 
+            section = settings.locations[i].section || "BRC-URN";
+            break;
+          }
+        }
+        var monthData = [];
+        for (var c = 1; c < 13; c++) {
+          var status = values[r][c];
+          var note = notes[r][c] || "";
+          var link = "", vswrLink = "", reportDetails = "", comments = "";
+          if (note) {
+            // Updated to handle both Maintenance Link and VSWR Link
+            var mainMatch = note.match(/Maintenance Link:\s*(https?:\/\/[^\s]+)/) || note.match(/Link:\s*(https?:\/\/[^\s]+)/); // Fallback to old format
+            if (mainMatch) link = mainMatch[1];
+            var vswrMatch = note.match(/VSWR Link:\s*(https?:\/\/[^\s]+)/);
+            if (vswrMatch) vswrLink = vswrMatch[1];
+            var detailsSplit = note.split("Report Details:\n");
+            var commentSplit = note.split("Comments:\n");
+            if (detailsSplit.length > 1) {
+              var afterDetails = detailsSplit[1];
+              var endOfDetails = afterDetails.indexOf("\n\nComments:\n");
+              if (endOfDetails !== -1) reportDetails = afterDetails.substring(0, endOfDetails).trim();
+              else reportDetails = afterDetails.trim();
+            }
+            if (commentSplit.length > 1) {
+              var extractedComments = commentSplit[1].trim();
+              if (detailsSplit.length <= 1 && extractedComments.indexOf("Railway Staff:") !== -1) {
+                  reportDetails = extractedComments; comments = "";
+              } else comments = extractedComments;
+            }
+          }
+          if (status === "Done") stats.done++;
+          else if (status === "Review") stats.review++;
+          else stats.pending++;
+          stats.total++;
+          monthData.push({ month: months[c-1], colIndex: c + 1, status: status, link: link, vswrLink: vswrLink, reportDetails: reportDetails, comments: comments });
+        }
+        locationsData.push({ rowIndex: r + 6, name: locNameFull, type: type, section: section, months: monthData });
+      }
+    }
+    return { 
+      success: true, 
+      locations: locationsData, 
+      stats: stats, 
+      userEmail: userEmail, 
+      isAdmin: isAdmin,
+      settings: settings,
+      currentYear: parseInt(year)
+    };
+  } catch (e) {
+    return { success: false, error: e.toString() };
+  }
+}
+// ==========================================
+// 4. ADMIN FUNCTIONS
+// ==========================================
+function addYearWebApp(year) {
+  try {
+    var settings = ensureSettings();
+    year = parseInt(year);
+    if (settings.years.indexOf(year) !== -1) return { success: false, error: "Year already exists." };
+    settings.years.push(year);
+    settings.years.sort();
+    if (!settings.visibleMonths) settings.visibleMonths = {};
+    settings.visibleMonths[year] = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
+    PropertiesService.getScriptProperties().setProperty('APP_SETTINGS', JSON.stringify(settings));
+    buildDashboardSheet(year, settings.locations);
+    return { success: true, settings: settings };
+  } catch (e) { return { success: false, error: e.toString() }; }
+}
+function deleteYearWebApp(year) {
+  try {
+    var settings = ensureSettings();
+    year = parseInt(year);
+    if (settings.years.length <= 1) return { success: false, error: "Cannot delete the last remaining year." };
+    settings.years = settings.years.filter(function(y) { return y !== year; });
+    if (settings.visibleMonths && settings.visibleMonths[year]) delete settings.visibleMonths[year];
+    PropertiesService.getScriptProperties().setProperty('APP_SETTINGS', JSON.stringify(settings));
+    return { success: true, settings: settings };
+  } catch (e) { return { success: false, error: e.toString() }; }
+}
+function editYearWebApp(oldYear, newYear) {
+  try {
+    var settings = ensureSettings();
+    oldYear = parseInt(oldYear);
+    newYear = parseInt(newYear);
+    if (isNaN(newYear) || newYear < 2000 || newYear > 2100) return { success: false, error: "Invalid year format." };
+    if (settings.years.indexOf(newYear) !== -1) return { success: false, error: "Year already exists." };
+    var index = settings.years.indexOf(oldYear);
+    if (index === -1) return { success: false, error: "Original year not found." };
+    settings.years[index] = newYear;
+    settings.years.sort();
+    if (settings.visibleMonths) {
+       settings.visibleMonths[newYear] = settings.visibleMonths[oldYear] || ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
+       delete settings.visibleMonths[oldYear];
+    }
+    var ss = getSafeSpreadsheet();
+    var sheet = ss.getSheetByName("Dashboard_" + oldYear);
+    if (sheet) {
+      sheet.setName("Dashboard_" + newYear);
+      var a1Val = sheet.getRange("A1").getValue();
+      sheet.getRange("A1").setValue(a1Val.replace("(" + oldYear + ")", "(" + newYear + ")"));
+    }
+    try {
+      var rootFolders = DriveApp.getFoldersByName("BRC-URN Maintenance Files");
+      if (rootFolders.hasNext()) {
+        var yearFolders = rootFolders.next().getFoldersByName(oldYear.toString());
+        if (yearFolders.hasNext()) {
+          yearFolders.next().setName(newYear.toString());
+        }
+      }
+    } catch (e) {}
+    PropertiesService.getScriptProperties().setProperty('APP_SETTINGS', JSON.stringify(settings));
+    return { success: true, settings: settings };
+  } catch (e) { return { success: false, error: e.toString() }; }
+}
+function updateVisibleMonthsWebApp(year, monthsArray) {
+  try {
+    var settings = ensureSettings();
+    if (!settings.visibleMonths) settings.visibleMonths = {};
+    settings.visibleMonths[year] = monthsArray;
+    PropertiesService.getScriptProperties().setProperty('APP_SETTINGS', JSON.stringify(settings));
+    return { success: true, settings: settings };
+  } catch (e) { return { success: false, error: e.toString() }; }
+}
+function addSectionWebApp(sectionName) {
+  try {
+    var settings = ensureSettings();
+    if (settings.sections.indexOf(sectionName) !== -1) return { success: false, error: "Section already exists." };
+    settings.sections.push(sectionName);
+    PropertiesService.getScriptProperties().setProperty('APP_SETTINGS', JSON.stringify(settings));
+    return { success: true, settings: settings };
+  } catch (e) { return { success: false, error: e.toString() }; }
+}
+function deleteSectionWebApp(sectionName) {
+  try {
+    var settings = ensureSettings();
+    if (settings.sections.length <= 1) return { success: false, error: "Cannot delete the last remaining section." };
+    settings.sections = settings.sections.filter(function(s) { return s !== sectionName; });
+    PropertiesService.getScriptProperties().setProperty('APP_SETTINGS', JSON.stringify(settings));
+    return { success: true, settings: settings };
+  } catch (e) { return { success: false, error: e.toString() }; }
+}
+function editSectionWebApp(oldName, newName) {
+  try {
+    var settings = ensureSettings();
+    if (!newName || newName.trim() === "") return { success: false, error: "Section name cannot be empty." };
+    newName = newName.trim();
+    if (settings.sections.indexOf(newName) !== -1) return { success: false, error: "Section already exists." };
+    var index = settings.sections.indexOf(oldName);
+    if (index === -1) return { success: false, error: "Original section not found." };
+    settings.sections[index] = newName;
+    for (var i = 0; i < settings.locations.length; i++) {
+      if (settings.locations[i].section === oldName) settings.locations[i].section = newName;
+    }
+    if (settings.staff) {
+       for (var j = 0; j < settings.staff.length; j++) {
+         if (settings.staff[j].assignedSections && settings.staff[j].assignedSections.indexOf(oldName) !== -1) {
+           var sIdx = settings.staff[j].assignedSections.indexOf(oldName);
+           settings.staff[j].assignedSections[sIdx] = newName;
+         }
+       }
+    }
+    PropertiesService.getScriptProperties().setProperty('APP_SETTINGS', JSON.stringify(settings));
+    return { success: true, settings: settings };
+  } catch (e) { return { success: false, error: e.toString() }; }
+}
+function addOemWebApp(oemName) {
+  try {
+    var settings = ensureSettings();
+    if (settings.oems.indexOf(oemName) !== -1) return { success: false, error: "OEM already exists." };
+    settings.oems.push(oemName);
+    PropertiesService.getScriptProperties().setProperty('APP_SETTINGS', JSON.stringify(settings));
+    return { success: true, settings: settings };
+  } catch (e) { return { success: false, error: e.toString() }; }
+}
+function deleteOemWebApp(oemName) {
+  try {
+    var settings = ensureSettings();
+    if (settings.oems.length <= 1) return { success: false, error: "Cannot delete the last remaining OEM." };
+    settings.oems = settings.oems.filter(function(o) { return o !== oemName; });
+    PropertiesService.getScriptProperties().setProperty('APP_SETTINGS', JSON.stringify(settings));
+    return { success: true, settings: settings };
+  } catch (e) { return { success: false, error: e.toString() }; }
+}
+function editOemWebApp(oldName, newName) {
+  try {
+    var settings = ensureSettings();
+    if (!newName || newName.trim() === "") return { success: false, error: "OEM name cannot be empty." };
+    newName = newName.trim();
+    if (settings.oems.indexOf(newName) !== -1) return { success: false, error: "OEM already exists." };
+    var index = settings.oems.indexOf(oldName);
+    if (index === -1) return { success: false, error: "Original OEM not found." };
+    settings.oems[index] = newName;
+    if (settings.staff) {
+       for (var j = 0; j < settings.staff.length; j++) {
+         if (settings.staff[j].oem === oldName) settings.staff[j].oem = newName;
+       }
+    }
+    PropertiesService.getScriptProperties().setProperty('APP_SETTINGS', JSON.stringify(settings));
+    return { success: true, settings: settings };
+  } catch (e) { return { success: false, error: e.toString() }; }
+}
+function addLocationWebApp(locName, locType, locSection) {
+  try {
+    var settings = ensureSettings();
+    for (var i=0; i<settings.locations.length; i++) {
+      if (settings.locations[i].name === locName) return { success: false, error: "Location already exists." };
+    }
+    settings.locations.push({ name: locName, type: locType, section: locSection || "BRC-URN" });
+    PropertiesService.getScriptProperties().setProperty('APP_SETTINGS', JSON.stringify(settings));
+    var ss = getSafeSpreadsheet();
+    settings.years.forEach(function(y) {
+      var sheet = ss.getSheetByName("Dashboard_" + y);
+      if (sheet) {
+        var newRow = [locName, "Pending", "Pending", "Pending", "Pending", "Pending", "Pending", "Pending", "Pending", "Pending", "Pending", "Pending", "Pending"];
+        sheet.appendRow(newRow);
+        var lastRow = sheet.getLastRow();
+        var dataRange = sheet.getRange(lastRow, 1, 1, 13);
+        dataRange.setHorizontalAlignment("center").setVerticalAlignment("middle").setBorder(true, true, true, true, true, true, "#e2e8f0", SpreadsheetApp.BorderStyle.SOLID);
+        sheet.getRange(lastRow, 1).setHorizontalAlignment("left").setBackground("#ffffff").setFontWeight("bold");
+        sheet.getRange(lastRow, 2, 1, 12).setBackground("#f1f5f9").setFontColor("#94a3b8");
+      }
+    });
+    return { success: true, settings: settings };
+  } catch (e) { return { success: false, error: e.toString() }; }
+}
+function deleteLocationWebApp(locName) {
+  try {
+    var settings = ensureSettings();
+    settings.locations = settings.locations.filter(function(l) { return l.name !== locName; });
+    PropertiesService.getScriptProperties().setProperty('APP_SETTINGS', JSON.stringify(settings));
+    var ss = getSafeSpreadsheet();
+    settings.years.forEach(function(y) {
+      var sheet = ss.getSheetByName("Dashboard_" + y);
+      if (sheet) {
+        var values = sheet.getRange(6, 1, Math.max(1, sheet.getLastRow() - 5), 1).getValues();
+        for (var i = 0; i < values.length; i++) {
+          if (values[i][0] === locName) {
+            sheet.deleteRow(i + 6);
+            break;
+          }
+        }
+      }
+    });
+    return { success: true, settings: settings };
+  } catch (e) { return { success: false, error: e.toString() }; }
+}
+function updateStaffWebApp(staffArray) {
+  try {
+    var settings = ensureSettings();
+    settings.staff = staffArray;
+    PropertiesService.getScriptProperties().setProperty('APP_SETTINGS', JSON.stringify(settings));
+    return { success: true, settings: settings };
+  } catch (e) { return { success: false, error: e.toString() }; }
+}
+// ==========================================
+// 5. UPLOAD & REPORT MANAGEMENT
+// ==========================================
+function getOrCreateFolder(parentFolder, folderName) {
+  var folders = parentFolder.getFoldersByName(folderName);
+  if (folders.hasNext()) return folders.next();
+  return parentFolder.createFolder(folderName);
+}
+// Updated to process dual uploads (Maintenance + VSWR)
+function processUploadWebApp(mainBase64, mainName, vswrBase64, vswrName, reportDetails, comments, newStatus, row, col, oemEmails, locationName, year, logDetails) {
+  try {
+    var rootFolderName = "BRC-URN Maintenance Files";
+    var rootFolders = DriveApp.getFoldersByName(rootFolderName);
+    var rootFolder = rootFolders.hasNext() ? rootFolders.next() : DriveApp.createFolder(rootFolderName);
+    var yearFolder = getOrCreateFolder(rootFolder, year.toString());
+    var safeLocationName = locationName.replace(/[\\/:*?"<>|]/g, "_"); 
+    var locationFolder = getOrCreateFolder(yearFolder, safeLocationName);
+    var noteText = "";
+    var mainUrl = "";
+    var vswrUrl = "";
+    // Process Primary Maintenance File
+    if (mainBase64 && mainName) {
+      var splitBase = mainBase64.split(',');
+      var type = splitBase[0].split(';')[0].replace('data:', '');
+      var blob = Utilities.newBlob(Utilities.base64Decode(splitBase[1]), type, mainName);
+      var file = locationFolder.createFile(blob);
+      mainUrl = file.getUrl();
+      noteText += "Maintenance File: " + mainName + "\nMaintenance Link: " + mainUrl + "\n";
+    }
+    // Process VSWR Document (Optional)
+    if (vswrBase64 && vswrName) {
+      var splitBaseV = vswrBase64.split(',');
+      var typeV = splitBaseV[0].split(';')[0].replace('data:', '');
+      var blobV = Utilities.newBlob(Utilities.base64Decode(splitBaseV[1]), typeV, vswrName);
+      var fileV = locationFolder.createFile(blobV);
+      vswrUrl = fileV.getUrl();
+      noteText += "VSWR File: " + vswrName + "\nVSWR Link: " + vswrUrl + "\n";
+    }
+    if (reportDetails && reportDetails.trim() !== "") noteText += "\nReport Details:\n" + reportDetails;
+    if (comments && comments.trim() !== "") noteText += "\n\nComments:\n" + comments;
+    var sheet = getSafeSpreadsheet().getSheetByName("Dashboard_" + year);
+    var cell = sheet.getRange(row, col);
+    cell.setValue(newStatus);
+    cell.setNote(noteText);
+    writeLog("UPLOAD", logDetails || ("Uploaded file for " + locationName));
+    if (oemEmails && oemEmails.length > 0 && locationName) {
+      var subject = "Maintenance Report Uploaded: " + locationName;
+      var body = "Hello,\n\nThis is a confirmation that the maintenance report for location " + locationName + " has been successfully submitted to the dashboard.\n\n" +
+                 "Current Status: " + newStatus + "\n\nThank you.";
+      for (var i = 0; i < oemEmails.length; i++) {
+        if (oemEmails[i]) {
+          try { MailApp.sendEmail(oemEmails[i], subject, body); } catch(e) {}
+        }
+      }
+    }
+    return { success: true, newStatus: newStatus, newLink: mainUrl, newVswrLink: vswrUrl, newReportDetails: reportDetails, newComments: comments };
+  } catch (e) { return { success: false, error: e.toString() }; }
+}
+// Updated to trash ALL links found in the note
+function removeReportWebApp(row, col, year, logDetails) {
+  try {
+    var sheet = getSafeSpreadsheet().getSheetByName("Dashboard_" + year);
+    var cell = sheet.getRange(row, col);
+    var note = cell.getNote();
+    if (note) {
+      var urlRegex = /https?:\/\/[^\s]+/g;
+      var urls = note.match(urlRegex);
+      if (urls) {
+        for (var i = 0; i < urls.length; i++) {
+          var idMatch = urls[i].match(/[-\w]{25,}/);
+          if (idMatch && idMatch[0]) {
+            try { DriveApp.getFileById(idMatch[0]).setTrashed(true); } catch (e) { }
+          }
+        }
+      }
+    }
+    cell.clearNote();
+    cell.setValue("Pending");
+    writeLog("DELETE", logDetails || "Deleted report");
+    return { success: true };
+  } catch (e) { return { success: false, error: e.toString() }; }
+}
+function rejectReportWebApp(row, col, locationName, reason, emailsToNotify, year, logDetails) {
+  try {
+    var sheet = getSafeSpreadsheet().getSheetByName("Dashboard_" + year);
+    var cell = sheet.getRange(row, col);
+    var note = cell.getNote();
+    if (note) {
+      var urlRegex = /https?:\/\/[^\s]+/g;
+      var urls = note.match(urlRegex);
+      if (urls) {
+        for (var i = 0; i < urls.length; i++) {
+          var idMatch = urls[i].match(/[-\w]{25,}/);
+          if (idMatch && idMatch[0]) {
+            try { DriveApp.getFileById(idMatch[0]).setTrashed(true); } catch (e) { }
+          }
+        }
+      }
+    }
+    cell.clearNote();
+    cell.setValue("Pending");
+    writeLog("REJECT", logDetails || ("Rejected report for " + locationName));
+    if (emailsToNotify && emailsToNotify.length > 0) {
+      var subject = "Action Required: Maintenance Report Rejected - " + locationName;
+      var body = "Hello,\n\nThe maintenance report previously uploaded for location '" + locationName + "' has been REJECTED by the administrator.\n\n" +
+                 "Reason for rejection:\n" + reason + "\n\nPlease address the issue and upload the corrected files via the dashboard as soon as possible.\n\nThank you.";
+      for (var i = 0; i < emailsToNotify.length; i++) {
+        if (emailsToNotify[i] && emailsToNotify[i].trim() !== "") {
+          try { MailApp.sendEmail(emailsToNotify[i].trim(), subject, body); } catch(e) { }
+        }
+      }
+    }
+    return { success: true };
+  } catch (e) { return { success: false, error: e.toString() }; }
+}
+function acceptReportWebApp(row, col, year, logDetails) {
+  try {
+    var sheet = getSafeSpreadsheet().getSheetByName("Dashboard_" + year);
+    var cell = sheet.getRange(row, col);
+    cell.setValue("Done");
+    writeLog("ACCEPT", logDetails || "Accepted report");
+    return { success: true };
+  } catch (e) { 
+    return { success: false, error: e.toString() }; 
+  }
+}
+function sendOtpEmailWebApp(email, otp, staffName, locationName) {
+  try {
+    var subject = "OTP for Maintenance of " + locationName;
+    var body = "Hello " + staffName + ",\n\nYour OTP for verifying your presence on the location " + locationName + " is: " + otp + "\n\n" +
+               "Please enter this 6-digit code in the prompt to proceed.\n\nThank you.";
+    MailApp.sendEmail(email, subject, body);
+    return { success: true };
+  } catch (e) { throw new Error(e.toString()); }
+}
+// ==========================================
+// 6. UTILITIES (Sheet Builder)
+// ==========================================
+function buildDashboardSheet(year, locations) {
+  var ss = getSafeSpreadsheet();
+  var sheet = ss.getSheetByName("Dashboard_" + year);
+  if (!sheet) sheet = ss.insertSheet("Dashboard_" + year);
+  sheet.clear();
+  sheet.setHiddenGridlines(true);
+  sheet.getRange(1, 1, Math.max(70, locations.length + 10), 15).setBackground("#f8fafc");
+  var months = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
+  sheet.getRange("A1").setValue("BRC Division Kavach Site maintenance (" + year + ")").setFontSize(18).setFontWeight("bold").setFontColor("#0f172a");
+  sheet.getRange("A2").setValue("Backend Database for Web App").setFontSize(10).setFontColor("#64748b");
+  var headerRange = sheet.getRange(5, 1, 1, 13);
+  headerRange.setBackground("#1e293b").setFontColor("#ffffff").setFontWeight("bold").setHorizontalAlignment("center");
+  sheet.getRange("A5").setValue("Location Name").setHorizontalAlignment("left");
+  for (var i = 0; i < months.length; i++) sheet.getRange(5, i + 2).setValue(months[i]);
+  if (locations.length > 0) {
+    var locRange = sheet.getRange(6, 1, locations.length, 1);
+    var locValues = locations.map(function(loc) { return [loc.name] });
+    locRange.setValues(locValues).setBackground("#ffffff").setFontWeight("bold").setBorder(true, true, true, true, true, true, "#e2e8f0", SpreadsheetApp.BorderStyle.SOLID);
+    var dataRange = sheet.getRange(6, 2, locations.length, months.length);
+    var pendingValues = [];
+    for(var r=0; r<locations.length; r++) {
+      var row = [];
+      for(var c=0; c<months.length; c++) row.push("Pending");
+      pendingValues.push(row);
+    }
+    dataRange.setValues(pendingValues).setHorizontalAlignment("center").setVerticalAlignment("middle").setBorder(true, true, true, true, true, true, "#e2e8f0", SpreadsheetApp.BorderStyle.SOLID);
+    var rules = [];
+    rules.push(SpreadsheetApp.newConditionalFormatRule().whenTextEqualTo("Done").setBackground("#dcfce7").setFontColor("#166534").setRanges([dataRange]).build());
+    rules.push(SpreadsheetApp.newConditionalFormatRule().whenTextEqualTo("Review").setBackground("#fef3c7").setFontColor("#92400e").setRanges([dataRange]).build());
+    rules.push(SpreadsheetApp.newConditionalFormatRule().whenTextEqualTo("Pending").setBackground("#f1f5f9").setFontColor("#94a3b8").setRanges([dataRange]).build());
+    sheet.setConditionalFormatRules(rules);
+  }
+  sheet.setFrozenRows(5);
+  sheet.setFrozenColumns(1);
+  sheet.setColumnWidth(1, 280);
+  for (var i = 2; i <= 13; i++) sheet.setColumnWidth(i, 80);
+}
+function onOpen() {
+  SpreadsheetApp.getUi().createMenu('🛠️ Maintenance App')
+      .addItem('1. Build Dashboard UI (Database)', 'setupBeautifulDashboard')
+      .addItem('2. Launch Web Dashboard', 'launchWebDashboard')
+      .addItem('3. Get Web App URL Instructions', 'showWebAppUrl')
+      .addToUi();
+}
+function launchWebDashboard() {
+  var scriptUrl = ScriptApp.getService().getUrl();
+  if (scriptUrl) {
+    var html = HtmlService.createHtmlOutput('<html><script>window.open("' + scriptUrl + '", "_blank"); google.script.host.close();</script><body><p style="font-family: sans-serif; text-align: center; margin-top: 20px;">Launching dashboard...</p></body></html>')
+      .setWidth(250)
+      .setHeight(80);
+    SpreadsheetApp.getUi().showModalDialog(html, 'Opening Dashboard');
+  } else {
+    SpreadsheetApp.getUi().alert("URL not found.\n\nPlease ensure you have deployed this script as a Web App first.");
+  }
+}
+function showWebAppUrl() {
+  SpreadsheetApp.getUi().alert("To get your Modern Dashboard link:\n\n1. Go to 'Deploy' at the top right of Apps Script.\n2. Select 'New Deployment'.\n3. Choose 'Web app'.\n4. Set 'Execute as' to 'Me' and 'Access' to 'Anyone'.\n5. Copy the Web app URL!");
+}
+function setupBeautifulDashboard() {
+  var settings = ensureSettings();
+  var currentYear = new Date().getFullYear();
+  buildDashboardSheet(currentYear, settings.locations);
+}
