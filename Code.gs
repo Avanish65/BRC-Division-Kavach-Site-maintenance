@@ -462,6 +462,9 @@ function processUploadWebApp(mainBase64, mainName, vswrBase64, vswrName, reportD
     var yearFolder = getOrCreateFolder(rootFolder, year.toString());
     var safeLocationName = locationName.replace(/[\\/:*?"<>|]/g, "_"); 
     var locationFolder = getOrCreateFolder(yearFolder, safeLocationName);
+    var sheet = getSafeSpreadsheet().getSheetByName("Dashboard_" + year);
+    var cell = sheet.getRange(row, col);
+    var existingNote = cell.getNote() || "";
     var noteText = "";
     var mainUrl = "";
     var vswrUrl = "";
@@ -482,11 +485,17 @@ function processUploadWebApp(mainBase64, mainName, vswrBase64, vswrName, reportD
       var fileV = locationFolder.createFile(blobV);
       vswrUrl = fileV.getUrl();
       noteText += "VSWR File: " + vswrName + "\nVSWR Link: " + vswrUrl + "\n";
+    } else {
+      // No new VSWR file in this submission - carry forward one that was already attached earlier
+      var existingVswrFileMatch = existingNote.match(/VSWR File:\s*([^\n]+)/);
+      var existingVswrLinkMatch = existingNote.match(/VSWR Link:\s*(https?:\/\/[^\s]+)/);
+      if (existingVswrFileMatch && existingVswrLinkMatch) {
+        vswrUrl = existingVswrLinkMatch[1];
+        noteText += "VSWR File: " + existingVswrFileMatch[1].trim() + "\nVSWR Link: " + vswrUrl + "\n";
+      }
     }
     if (reportDetails && reportDetails.trim() !== "") noteText += "\nReport Details:\n" + reportDetails;
     if (comments && comments.trim() !== "") noteText += "\n\nComments:\n" + comments;
-    var sheet = getSafeSpreadsheet().getSheetByName("Dashboard_" + year);
-    var cell = sheet.getRange(row, col);
     cell.setValue(newStatus);
     cell.setNote(noteText);
     writeLog("UPLOAD", logDetails || ("Uploaded file for " + locationName));
@@ -501,6 +510,56 @@ function processUploadWebApp(mainBase64, mainName, vswrBase64, vswrName, reportD
       }
     }
     return { success: true, newStatus: newStatus, newLink: mainUrl, newVswrLink: vswrUrl, newReportDetails: reportDetails, newComments: comments };
+  } catch (e) { return { success: false, error: e.toString() }; }
+}
+// Attach (or replace) only the VSWR document for a cell, without touching the
+// maintenance file, status, report details or comments already stored there.
+// Lets a VSWR be added standalone - either before a maintenance report exists
+// for that month, or afterwards for a month that is already Done/Review.
+function attachVswrWebApp(row, col, vswrBase64, vswrName, locationName, year, logDetails) {
+  try {
+    if (!vswrBase64 || !vswrName) return { success: false, error: "No VSWR file provided." };
+
+    var rootFolderName = "BRC-URN Maintenance Files";
+    var rootFolders = DriveApp.getFoldersByName(rootFolderName);
+    var rootFolder = rootFolders.hasNext() ? rootFolders.next() : DriveApp.createFolder(rootFolderName);
+    var yearFolder = getOrCreateFolder(rootFolder, year.toString());
+    var safeLocationName = locationName.replace(/[\\/:*?"<>|]/g, "_");
+    var locationFolder = getOrCreateFolder(yearFolder, safeLocationName);
+
+    var sheet = getSafeSpreadsheet().getSheetByName("Dashboard_" + year);
+    var cell = sheet.getRange(row, col);
+    var note = cell.getNote() || "";
+
+    // If a VSWR file was already attached, trash it before replacing
+    var oldVswrLinkMatch = note.match(/VSWR Link:\s*(https?:\/\/[^\s]+)/);
+    if (oldVswrLinkMatch) {
+      var idMatch = oldVswrLinkMatch[1].match(/[-\w]{25,}/);
+      if (idMatch && idMatch[0]) {
+        try { DriveApp.getFileById(idMatch[0]).setTrashed(true); } catch (e) {}
+      }
+    }
+    // Strip any existing VSWR lines from the note before re-inserting
+    note = note.replace(/VSWR File:[^\n]*\n?/, "").replace(/VSWR Link:[^\n]*\n?/, "");
+
+    var splitBaseV = vswrBase64.split(',');
+    var typeV = splitBaseV[0].split(';')[0].replace('data:', '');
+    var blobV = Utilities.newBlob(Utilities.base64Decode(splitBaseV[1]), typeV, vswrName);
+    var fileV = locationFolder.createFile(blobV);
+    var vswrUrl = fileV.getUrl();
+    var vswrLines = "VSWR File: " + vswrName + "\nVSWR Link: " + vswrUrl + "\n";
+
+    if (note.indexOf("Maintenance Link:") !== -1) {
+      // Keep VSWR lines grouped right after the Maintenance link
+      note = note.replace(/(Maintenance Link:\s*https?:\/\/[^\s]+\n)/, "$1" + vswrLines);
+    } else {
+      note = vswrLines + note;
+    }
+
+    cell.setNote(note);
+    writeLog("UPLOAD_VSWR", logDetails || ("Attached VSWR document for " + locationName));
+
+    return { success: true, newVswrLink: vswrUrl };
   } catch (e) { return { success: false, error: e.toString() }; }
 }
 // Updated to trash ALL links found in the note

@@ -122,6 +122,9 @@
       const [modal, setModal] = useState({ isOpen: false, type: 'upload', cellInfo: null });
       const [uploadFile, setUploadFile] = useState(null);
       const [vswrFile, setVswrFile] = useState(null); // NEW: VSWR File State
+      const [vswrOnlyMode, setVswrOnlyMode] = useState(false); // Attach VSWR without the full report form
+      const [standaloneVswrFile, setStandaloneVswrFile] = useState(null);
+      const [isVswrUploading, setIsVswrUploading] = useState(false);
       const [comments, setComments] = useState('');
       const [isProcessing, setIsProcessing] = useState(false);
       const [allSigned, setAllSigned] = useState(false);
@@ -232,13 +235,56 @@
         setAllSigned(false); setUnsignedPages(''); setRailwayStaff([{ name: '', designation: '' }]); setOemStaff([]);
         setPendingOtpStaff(null); setOtpInput(''); setGeneratedOtp(''); setOtpTimer(0); setOtpExpiryTime(0); setOtpError('');
         setDeleteProcess(false); setExpectedDeleteOtp(''); setDeleteOtp(''); setDeleteOtpTimer(0); setDeleteOtpExpiry(0); setDeleteOtpError('');
+        setVswrOnlyMode(false); setStandaloneVswrFile(null); setIsVswrUploading(false);
         if (monthData.status === 'Pending') {
           setModal({ isOpen: true, type: 'upload', cellInfo: { location, ...monthData } });
-          setUploadFile(null); 
+          setUploadFile(null);
           setVswrFile(null); // Reset VSWR file
           setComments('');
         } else {
           setModal({ isOpen: true, type: 'view', cellInfo: { location, ...monthData } });
+        }
+      };
+      // Attach or replace only the VSWR document for the current cell, independent of the
+      // full maintenance report form - used when the maintenance file was already uploaded
+      // separately (or isn't ready yet) and only the VSWR needs to be added.
+      const handleAttachVswr = async (file) => {
+        if (!file) { alert("Please choose a VSWR PDF file first."); return; }
+        const row = modal.cellInfo.location.rowIndex;
+        const col = modal.cellInfo.colIndex;
+        const locName = modal.cellInfo.location.name;
+        setIsVswrUploading(true);
+
+        if (isGAS) {
+          const readFile = (f) => new Promise((resolve) => {
+            const reader = new FileReader();
+            reader.onload = (ev) => resolve(ev.target.result);
+            reader.readAsDataURL(f);
+          });
+          try {
+            const vswrBase64 = await readFile(file);
+            google.script.run.withSuccessHandler((res) => {
+              if (res.success) {
+                updateLocalState(row, col, { vswrLink: res.newVswrLink });
+                setModal(prev => prev.cellInfo ? { ...prev, cellInfo: { ...prev.cellInfo, vswrLink: res.newVswrLink } } : prev);
+                setStandaloneVswrFile(null); setVswrOnlyMode(false);
+              } else {
+                alert("Error: " + res.error);
+              }
+              setIsVswrUploading(false);
+            }).withFailureHandler((err) => { alert("Error: " + err.message); setIsVswrUploading(false); })
+              .attachVswrWebApp(row, col, vswrBase64, file.name, locName, selectedYear, `Attached VSWR for ${locName} (${modal.cellInfo.month})`);
+          } catch (err) {
+            alert("File reading error: " + err.message);
+            setIsVswrUploading(false);
+          }
+        } else {
+          setTimeout(() => {
+            updateLocalState(row, col, { vswrLink: '#preview-vswr-link' });
+            setModal(prev => prev.cellInfo ? { ...prev, cellInfo: { ...prev.cellInfo, vswrLink: '#preview-vswr-link' } } : prev);
+            setStandaloneVswrFile(null); setVswrOnlyMode(false);
+            setIsVswrUploading(false);
+          }, 800);
         }
       };
       const closeModal = () => { if (!isProcessing) setModal({ isOpen: false, type: 'upload', cellInfo: null }); };
@@ -362,7 +408,7 @@
         reportDetails += `\nAll pages signed: ${allSigned ? 'Yes' : 'No (Pages: ' + unsignedPages + ')'}`;
         reportDetails += `\nUploaded By: ${userEmail}\nUploaded At: ${new Date().toLocaleString('en-IN', { day: '2-digit', month: 'short', year: 'numeric', hour: '2-digit', minute: '2-digit', hour12: true })}`;
         const selectedEmails = oemStaff.map(name => settings.staff.find(s => s.name === name)?.email).filter(e => e);
-        updateLocalState(modal.cellInfo.location.rowIndex, modal.cellInfo.colIndex, { status: newStatus, link: '#uploading...', vswrLink: vswrFile ? '#uploading...' : '', reportDetails: reportDetails, comments: comments.trim() });
+        updateLocalState(modal.cellInfo.location.rowIndex, modal.cellInfo.colIndex, { status: newStatus, link: '#uploading...', vswrLink: vswrFile ? '#uploading...' : (modal.cellInfo.vswrLink || ''), reportDetails: reportDetails, comments: comments.trim() });
         if (isGAS) {
           const readFile = (file) => new Promise((resolve) => {
             if (!file) return resolve(null);
@@ -902,7 +948,27 @@
                   </div>
                   {!isProcessing && <button onClick={closeModal} className="text-slate-400 hover:text-slate-700 dark:hover:text-slate-200 bg-slate-100 dark:bg-slate-700 hover:bg-slate-200 dark:hover:bg-slate-600 p-1.5 rounded-full"><svg className="w-5 h-5" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path strokeLinecap="round" strokeLinejoin="round" strokeWidth="2" d="M6 18L18 6M6 6l12 12"></path></svg></button>}
                 </div>
-                {modal.type === 'upload' && (
+                {modal.type === 'upload' && !vswrOnlyMode && (
+                  <div className="px-6 pt-4 -mb-2">
+                    <button type="button" onClick={() => setVswrOnlyMode(true)} className="text-xs font-semibold text-purple-600 dark:text-purple-400 hover:text-purple-800 dark:hover:text-purple-300 hover:underline">
+                      Maintenance already uploaded elsewhere? Attach only the VSWR document instead →
+                    </button>
+                  </div>
+                )}
+                {modal.type === 'upload' && vswrOnlyMode && (
+                  <div className="p-6">
+                    <button type="button" onClick={() => { setVswrOnlyMode(false); setStandaloneVswrFile(null); }} className="text-xs font-semibold text-slate-500 dark:text-slate-400 hover:text-slate-700 dark:hover:text-slate-200 hover:underline mb-4 inline-block">← Back to full maintenance report upload</button>
+                    <div className="mb-5">
+                      <label className="block text-sm font-bold text-slate-700 dark:text-slate-300 mb-2">VSWR Document (PDF max 10MB)</label>
+                      <input type="file" accept=".pdf" disabled={isVswrUploading} onChange={(e) => { const file = e.target.files[0]; if (file) { if (file.type !== "application/pdf" && !file.name.toLowerCase().endsWith('.pdf')) { alert("Only PDF."); e.target.value = null; setStandaloneVswrFile(null); return; } if (file.size > 10 * 1024 * 1024) { alert("Max 10 MB."); e.target.value = null; setStandaloneVswrFile(null); return; } setStandaloneVswrFile(file); } else setStandaloneVswrFile(null); }} className="w-full text-sm text-slate-500 dark:text-slate-400 file:mr-4 file:py-2.5 file:px-4 file:rounded-lg file:border-0 file:text-sm file:font-semibold file:bg-purple-50 dark:file:bg-purple-900/30 file:text-purple-700 dark:file:text-purple-400 hover:file:bg-purple-100 dark:hover:file:bg-purple-900/50 border border-slate-200 dark:border-slate-700 rounded-lg bg-slate-50 dark:bg-slate-900 cursor-pointer focus:outline-none focus:ring-2 focus:ring-purple-500/20" />
+                    </div>
+                    <p className="text-xs text-slate-500 dark:text-slate-400 mb-5">This attaches the VSWR report only. It won't change the Pending status or affect the maintenance report for this month - upload that separately whenever it's ready.</p>
+                    <button type="button" disabled={isVswrUploading || !standaloneVswrFile} onClick={() => handleAttachVswr(standaloneVswrFile)} className="w-full bg-purple-600 text-white font-bold py-3 px-4 rounded-xl hover:bg-purple-700 disabled:opacity-50 flex justify-center items-center shadow-sm">
+                      {isVswrUploading ? <><div className="animate-spin rounded-full h-5 w-5 border-b-2 border-white mr-2"></div> Uploading...</> : 'Attach VSWR Document'}
+                    </button>
+                  </div>
+                )}
+                {modal.type === 'upload' && !vswrOnlyMode && (
                   <div className="overflow-y-auto">
                     <form onSubmit={handleUpload} className="p-6">
                       <div className="mb-4">
@@ -982,6 +1048,15 @@
                           ) : modal.cellInfo.vswrLink === '#uploading...' ? (<span className="text-sm text-purple-500 dark:text-purple-400 italic animate-pulse">Syncing...</span>) : null}
                           {!modal.cellInfo.link && !modal.cellInfo.vswrLink && <span className="text-sm text-slate-500 dark:text-slate-400 italic">No files attached.</span>}
                         </div>
+                        {modal.cellInfo.vswrLink !== '#uploading...' && (
+                          <div className="mt-3 p-3 bg-purple-50/50 dark:bg-purple-900/10 border border-purple-100 dark:border-purple-800/30 rounded-lg">
+                            <p className="text-xs font-semibold text-purple-700 dark:text-purple-400 mb-2">{modal.cellInfo.vswrLink ? 'Replace VSWR document' : 'No VSWR document attached yet - add one now'}</p>
+                            <div className="flex items-center gap-2">
+                              <input type="file" accept=".pdf" disabled={isVswrUploading} onChange={(e) => { const file = e.target.files[0]; if (file) { if (file.type !== "application/pdf" && !file.name.toLowerCase().endsWith('.pdf')) { alert("Only PDF."); e.target.value = null; setStandaloneVswrFile(null); return; } if (file.size > 10 * 1024 * 1024) { alert("Max 10 MB."); e.target.value = null; setStandaloneVswrFile(null); return; } setStandaloneVswrFile(file); } else setStandaloneVswrFile(null); }} className="flex-1 text-xs text-slate-500 dark:text-slate-400 file:mr-2 file:py-1.5 file:px-3 file:rounded-md file:border-0 file:text-xs file:font-semibold file:bg-purple-100 dark:file:bg-purple-900/40 file:text-purple-700 dark:file:text-purple-400 border border-slate-200 dark:border-slate-700 rounded-md bg-white dark:bg-slate-900 cursor-pointer" />
+                              <button type="button" disabled={isVswrUploading || !standaloneVswrFile} onClick={() => handleAttachVswr(standaloneVswrFile)} className="px-3 py-1.5 bg-purple-600 text-white text-xs font-bold rounded-md hover:bg-purple-700 disabled:opacity-50 flex-shrink-0 flex items-center">{isVswrUploading ? <span className="w-3.5 h-3.5 border-2 border-white border-t-transparent rounded-full animate-spin"></span> : (modal.cellInfo.vswrLink ? 'Replace' : 'Attach')}</button>
+                            </div>
+                          </div>
+                        )}
                       </div>
                       {modal.cellInfo.reportDetails && (<div><h4 className="text-xs font-bold text-slate-400 dark:text-slate-500 uppercase tracking-wider mb-2">Report Details</h4><div className="bg-amber-50 dark:bg-amber-900/10 border border-amber-100 dark:border-amber-800/30 rounded-lg p-3 text-sm text-amber-900 dark:text-amber-200 leading-relaxed whitespace-pre-wrap">{modal.cellInfo.reportDetails}</div></div>)}
                       {modal.cellInfo.comments && (<div><h4 className="text-xs font-bold text-slate-400 dark:text-slate-500 uppercase tracking-wider mb-2">Inspector Comments</h4><div className="bg-red-50 dark:bg-red-900/10 border border-red-100 dark:border-red-800/30 rounded-lg p-3 text-sm text-red-900 dark:text-red-200 leading-relaxed whitespace-pre-wrap">{modal.cellInfo.comments}</div></div>)}
