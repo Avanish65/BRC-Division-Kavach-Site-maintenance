@@ -181,6 +181,7 @@ function getDashboardData(year) {
     var locationsData = [];
     var stats = { done: 0, review: 0, pending: 0, closed: 0, total: 0 };
     var months = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
+    var settingsUpdated = false;
     if (lastRow >= 6) {
       var dataRange = sheet.getRange(6, 1, lastRow - 5, 13);
       var values = dataRange.getValues();
@@ -190,14 +191,28 @@ function getDashboardData(year) {
         var type = "Other";
         var section = "BRC-URN";
         var closedSince = null, closedReason = "";
+        var matchedLoc = null;
         for (var i=0; i<settings.locations.length; i++) {
           if (settings.locations[i].name === locNameFull) {
-            type = settings.locations[i].type;
-            section = settings.locations[i].section || "BRC-URN";
-            closedSince = settings.locations[i].closedSince || null;
-            closedReason = settings.locations[i].closedReason || "";
+            matchedLoc = settings.locations[i];
             break;
           }
+        }
+        if (matchedLoc) {
+          type = matchedLoc.type;
+          section = matchedLoc.section || "BRC-URN";
+          closedSince = matchedLoc.closedSince || null;
+          closedReason = matchedLoc.closedReason || "";
+        } else if (locNameFull) {
+          // This row exists in the sheet (e.g. a deleted location that was brought back via
+          // Google Sheets' built-in Version History, which only restores the spreadsheet and
+          // knows nothing about the app's settings) but has no matching entry in the location
+          // directory. Re-register it automatically so it shows the right type/section again
+          // and reappears in Admin Settings -> Locations instead of silently vanishing there.
+          if (locNameFull.indexOf("(SKAVACH)") !== -1) type = "Stations (SKAVACH)";
+          else if (locNameFull.indexOf("(RIU)") !== -1) type = "RIU Locations";
+          settings.locations.push({ name: locNameFull, type: type, section: section, closedSince: null, closedReason: "" });
+          settingsUpdated = true;
         }
         var monthData = [];
         for (var c = 1; c < 13; c++) {
@@ -234,11 +249,15 @@ function getDashboardData(year) {
         locationsData.push({ rowIndex: r + 6, name: locNameFull, type: type, section: section, closedSince: closedSince, closedReason: closedReason, months: monthData });
       }
     }
-    return { 
-      success: true, 
-      locations: locationsData, 
-      stats: stats, 
-      userEmail: userEmail, 
+    if (settingsUpdated) {
+      PropertiesService.getScriptProperties().setProperty('APP_SETTINGS', JSON.stringify(settings));
+      writeLog("RECONCILE_LOCATIONS", "Re-registered location(s) found in the sheet but missing from settings (likely restored via Sheets Version History)");
+    }
+    return {
+      success: true,
+      locations: locationsData,
+      stats: stats,
+      userEmail: userEmail,
       isAdmin: isAdmin,
       settings: settings,
       currentYear: parseInt(year)
