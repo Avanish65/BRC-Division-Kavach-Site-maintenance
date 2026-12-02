@@ -91,6 +91,26 @@ function ensureSettings() {
   }
   return settings;
 }
+// Acquires a script-wide lock, re-reads the latest persisted settings (not whatever a caller's
+// own `ensureSettings()` snapshot might already be holding), lets mutatorFn modify them in
+// place, persists the result, then releases the lock. Every settings-mutating endpoint below
+// goes through this instead of its own unlocked read-modify-write, because Apps Script web app
+// requests can run concurrently (the 10s auto-refresh poll, an admin action, location
+// reconciliation, multiple browser tabs...), and without a lock a slower request can finish
+// last and silently overwrite a faster one's change to the same APP_SETTINGS property - exactly
+// the "a fix shows up, then quietly vanishes again" symptom this closes.
+function withSettingsLock(mutatorFn) {
+  var lock = LockService.getScriptLock();
+  lock.waitLock(30000);
+  try {
+    var settings = ensureSettings();
+    var result = mutatorFn(settings);
+    PropertiesService.getScriptProperties().setProperty('APP_SETTINGS', JSON.stringify(settings));
+    return { settings: settings, result: result };
+  } finally {
+    lock.releaseLock();
+  }
+}
 // --- LOGGING SYSTEM ---
 function writeLog(action, details) {
   try {
@@ -181,7 +201,7 @@ function getDashboardData(year) {
     var locationsData = [];
     var stats = { done: 0, review: 0, pending: 0, closed: 0, total: 0 };
     var months = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
-    var settingsUpdated = false;
+    var reconcileCandidates = [];
     if (lastRow >= 6) {
       var dataRange = sheet.getRange(6, 1, lastRow - 5, 13);
       var values = dataRange.getValues();
@@ -207,12 +227,12 @@ function getDashboardData(year) {
           // This row exists in the sheet (e.g. a deleted location that was brought back via
           // Google Sheets' built-in Version History, which only restores the spreadsheet and
           // knows nothing about the app's settings) but has no matching entry in the location
-          // directory. Re-register it automatically so it shows the right type/section again
-          // and reappears in Admin Settings -> Locations instead of silently vanishing there.
+          // directory. Queue it to be re-registered under the settings lock below, so it shows
+          // the right type/section again and reappears in Admin Settings -> Locations instead
+          // of silently vanishing there.
           if (locNameFull.indexOf("(SKAVACH)") !== -1) type = "Stations (SKAVACH)";
           else if (locNameFull.indexOf("(RIU)") !== -1) type = "RIU Locations";
-          settings.locations.push({ name: locNameFull, type: type, section: section, closedSince: null, closedReason: "" });
-          settingsUpdated = true;
+          reconcileCandidates.push({ name: locNameFull, type: type, section: section });
         }
         var monthData = [];
         for (var c = 1; c < 13; c++) {
@@ -249,9 +269,23 @@ function getDashboardData(year) {
         locationsData.push({ rowIndex: r + 6, name: locNameFull, type: type, section: section, closedSince: closedSince, closedReason: closedReason, months: monthData });
       }
     }
-    if (settingsUpdated) {
-      PropertiesService.getScriptProperties().setProperty('APP_SETTINGS', JSON.stringify(settings));
-      writeLog("RECONCILE_LOCATIONS", "Re-registered location(s) found in the sheet but missing from settings (likely restored via Sheets Version History)");
+    var finalSettings = settings;
+    if (reconcileCandidates.length > 0) {
+      try {
+        var locked = withSettingsLock(function(freshSettings) {
+          reconcileCandidates.forEach(function(cand) {
+            var exists = freshSettings.locations.some(function(l) { return l.name === cand.name; });
+            if (!exists) {
+              freshSettings.locations.push({ name: cand.name, type: cand.type, section: cand.section, closedSince: null, closedReason: "" });
+            }
+          });
+        });
+        finalSettings = locked.settings;
+        writeLog("RECONCILE_LOCATIONS", "Re-registered location(s) found in the sheet but missing from settings (likely restored via Sheets Version History)");
+      } catch (lockErr) {
+        // Could not get the lock in time (heavy concurrent traffic) - leave settings as-is
+        // for this request; the next poll will retry the reconciliation.
+      }
     }
     return {
       success: true,
@@ -259,7 +293,7 @@ function getDashboardData(year) {
       stats: stats,
       userEmail: userEmail,
       isAdmin: isAdmin,
-      settings: settings,
+      settings: finalSettings,
       currentYear: parseInt(year)
     };
   } catch (e) {
@@ -271,44 +305,51 @@ function getDashboardData(year) {
 // ==========================================
 function addYearWebApp(year) {
   try {
-    var settings = ensureSettings();
     year = parseInt(year);
-    if (settings.years.indexOf(year) !== -1) return { success: false, error: "Year already exists." };
-    settings.years.push(year);
-    settings.years.sort();
-    if (!settings.visibleMonths) settings.visibleMonths = {};
-    settings.visibleMonths[year] = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
-    PropertiesService.getScriptProperties().setProperty('APP_SETTINGS', JSON.stringify(settings));
-    buildDashboardSheet(year, settings.locations);
-    return { success: true, settings: settings };
+    var error = null;
+    var locked = withSettingsLock(function(settings) {
+      if (settings.years.indexOf(year) !== -1) { error = "Year already exists."; return; }
+      settings.years.push(year);
+      settings.years.sort();
+      if (!settings.visibleMonths) settings.visibleMonths = {};
+      settings.visibleMonths[year] = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
+    });
+    if (error) return { success: false, error: error };
+    buildDashboardSheet(year, locked.settings.locations);
+    return { success: true, settings: locked.settings };
   } catch (e) { return { success: false, error: e.toString() }; }
 }
 function deleteYearWebApp(year) {
   try {
-    var settings = ensureSettings();
     year = parseInt(year);
-    if (settings.years.length <= 1) return { success: false, error: "Cannot delete the last remaining year." };
-    settings.years = settings.years.filter(function(y) { return y !== year; });
-    if (settings.visibleMonths && settings.visibleMonths[year]) delete settings.visibleMonths[year];
-    PropertiesService.getScriptProperties().setProperty('APP_SETTINGS', JSON.stringify(settings));
-    return { success: true, settings: settings };
+    var error = null;
+    var locked = withSettingsLock(function(settings) {
+      if (settings.years.length <= 1) { error = "Cannot delete the last remaining year."; return; }
+      settings.years = settings.years.filter(function(y) { return y !== year; });
+      if (settings.visibleMonths && settings.visibleMonths[year]) delete settings.visibleMonths[year];
+    });
+    if (error) return { success: false, error: error };
+    return { success: true, settings: locked.settings };
   } catch (e) { return { success: false, error: e.toString() }; }
 }
 function editYearWebApp(oldYear, newYear) {
   try {
-    var settings = ensureSettings();
     oldYear = parseInt(oldYear);
     newYear = parseInt(newYear);
     if (isNaN(newYear) || newYear < 2000 || newYear > 2100) return { success: false, error: "Invalid year format." };
-    if (settings.years.indexOf(newYear) !== -1) return { success: false, error: "Year already exists." };
-    var index = settings.years.indexOf(oldYear);
-    if (index === -1) return { success: false, error: "Original year not found." };
-    settings.years[index] = newYear;
-    settings.years.sort();
-    if (settings.visibleMonths) {
-       settings.visibleMonths[newYear] = settings.visibleMonths[oldYear] || ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
-       delete settings.visibleMonths[oldYear];
-    }
+    var error = null;
+    var locked = withSettingsLock(function(settings) {
+      if (settings.years.indexOf(newYear) !== -1) { error = "Year already exists."; return; }
+      var index = settings.years.indexOf(oldYear);
+      if (index === -1) { error = "Original year not found."; return; }
+      settings.years[index] = newYear;
+      settings.years.sort();
+      if (settings.visibleMonths) {
+         settings.visibleMonths[newYear] = settings.visibleMonths[oldYear] || ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
+         delete settings.visibleMonths[oldYear];
+      }
+    });
+    if (error) return { success: false, error: error };
     var ss = getSafeSpreadsheet();
     var sheet = ss.getSheetByName("Dashboard_" + oldYear);
     if (sheet) {
@@ -325,105 +366,119 @@ function editYearWebApp(oldYear, newYear) {
         }
       }
     } catch (e) {}
-    PropertiesService.getScriptProperties().setProperty('APP_SETTINGS', JSON.stringify(settings));
-    return { success: true, settings: settings };
+    return { success: true, settings: locked.settings };
   } catch (e) { return { success: false, error: e.toString() }; }
 }
 function updateVisibleMonthsWebApp(year, monthsArray) {
   try {
-    var settings = ensureSettings();
-    if (!settings.visibleMonths) settings.visibleMonths = {};
-    settings.visibleMonths[year] = monthsArray;
-    PropertiesService.getScriptProperties().setProperty('APP_SETTINGS', JSON.stringify(settings));
-    return { success: true, settings: settings };
+    var locked = withSettingsLock(function(settings) {
+      if (!settings.visibleMonths) settings.visibleMonths = {};
+      settings.visibleMonths[year] = monthsArray;
+    });
+    return { success: true, settings: locked.settings };
   } catch (e) { return { success: false, error: e.toString() }; }
 }
 function addSectionWebApp(sectionName) {
   try {
-    var settings = ensureSettings();
-    if (settings.sections.indexOf(sectionName) !== -1) return { success: false, error: "Section already exists." };
-    settings.sections.push(sectionName);
-    PropertiesService.getScriptProperties().setProperty('APP_SETTINGS', JSON.stringify(settings));
-    return { success: true, settings: settings };
+    var error = null;
+    var locked = withSettingsLock(function(settings) {
+      if (settings.sections.indexOf(sectionName) !== -1) { error = "Section already exists."; return; }
+      settings.sections.push(sectionName);
+    });
+    if (error) return { success: false, error: error };
+    return { success: true, settings: locked.settings };
   } catch (e) { return { success: false, error: e.toString() }; }
 }
 function deleteSectionWebApp(sectionName) {
   try {
-    var settings = ensureSettings();
-    if (settings.sections.length <= 1) return { success: false, error: "Cannot delete the last remaining section." };
-    settings.sections = settings.sections.filter(function(s) { return s !== sectionName; });
-    PropertiesService.getScriptProperties().setProperty('APP_SETTINGS', JSON.stringify(settings));
-    return { success: true, settings: settings };
+    var error = null;
+    var locked = withSettingsLock(function(settings) {
+      if (settings.sections.length <= 1) { error = "Cannot delete the last remaining section."; return; }
+      settings.sections = settings.sections.filter(function(s) { return s !== sectionName; });
+    });
+    if (error) return { success: false, error: error };
+    return { success: true, settings: locked.settings };
   } catch (e) { return { success: false, error: e.toString() }; }
 }
 function editSectionWebApp(oldName, newName) {
   try {
-    var settings = ensureSettings();
     if (!newName || newName.trim() === "") return { success: false, error: "Section name cannot be empty." };
     newName = newName.trim();
-    if (settings.sections.indexOf(newName) !== -1) return { success: false, error: "Section already exists." };
-    var index = settings.sections.indexOf(oldName);
-    if (index === -1) return { success: false, error: "Original section not found." };
-    settings.sections[index] = newName;
-    for (var i = 0; i < settings.locations.length; i++) {
-      if (settings.locations[i].section === oldName) settings.locations[i].section = newName;
-    }
-    if (settings.staff) {
-       for (var j = 0; j < settings.staff.length; j++) {
-         if (settings.staff[j].assignedSections && settings.staff[j].assignedSections.indexOf(oldName) !== -1) {
-           var sIdx = settings.staff[j].assignedSections.indexOf(oldName);
-           settings.staff[j].assignedSections[sIdx] = newName;
+    var error = null;
+    var locked = withSettingsLock(function(settings) {
+      if (settings.sections.indexOf(newName) !== -1) { error = "Section already exists."; return; }
+      var index = settings.sections.indexOf(oldName);
+      if (index === -1) { error = "Original section not found."; return; }
+      settings.sections[index] = newName;
+      for (var i = 0; i < settings.locations.length; i++) {
+        if (settings.locations[i].section === oldName) settings.locations[i].section = newName;
+      }
+      if (settings.staff) {
+         for (var j = 0; j < settings.staff.length; j++) {
+           if (settings.staff[j].assignedSections && settings.staff[j].assignedSections.indexOf(oldName) !== -1) {
+             var sIdx = settings.staff[j].assignedSections.indexOf(oldName);
+             settings.staff[j].assignedSections[sIdx] = newName;
+           }
          }
-       }
-    }
-    PropertiesService.getScriptProperties().setProperty('APP_SETTINGS', JSON.stringify(settings));
-    return { success: true, settings: settings };
+      }
+    });
+    if (error) return { success: false, error: error };
+    return { success: true, settings: locked.settings };
   } catch (e) { return { success: false, error: e.toString() }; }
 }
 function addOemWebApp(oemName) {
   try {
-    var settings = ensureSettings();
-    if (settings.oems.indexOf(oemName) !== -1) return { success: false, error: "OEM already exists." };
-    settings.oems.push(oemName);
-    PropertiesService.getScriptProperties().setProperty('APP_SETTINGS', JSON.stringify(settings));
-    return { success: true, settings: settings };
+    var error = null;
+    var locked = withSettingsLock(function(settings) {
+      if (settings.oems.indexOf(oemName) !== -1) { error = "OEM already exists."; return; }
+      settings.oems.push(oemName);
+    });
+    if (error) return { success: false, error: error };
+    return { success: true, settings: locked.settings };
   } catch (e) { return { success: false, error: e.toString() }; }
 }
 function deleteOemWebApp(oemName) {
   try {
-    var settings = ensureSettings();
-    if (settings.oems.length <= 1) return { success: false, error: "Cannot delete the last remaining OEM." };
-    settings.oems = settings.oems.filter(function(o) { return o !== oemName; });
-    PropertiesService.getScriptProperties().setProperty('APP_SETTINGS', JSON.stringify(settings));
-    return { success: true, settings: settings };
+    var error = null;
+    var locked = withSettingsLock(function(settings) {
+      if (settings.oems.length <= 1) { error = "Cannot delete the last remaining OEM."; return; }
+      settings.oems = settings.oems.filter(function(o) { return o !== oemName; });
+    });
+    if (error) return { success: false, error: error };
+    return { success: true, settings: locked.settings };
   } catch (e) { return { success: false, error: e.toString() }; }
 }
 function editOemWebApp(oldName, newName) {
   try {
-    var settings = ensureSettings();
     if (!newName || newName.trim() === "") return { success: false, error: "OEM name cannot be empty." };
     newName = newName.trim();
-    if (settings.oems.indexOf(newName) !== -1) return { success: false, error: "OEM already exists." };
-    var index = settings.oems.indexOf(oldName);
-    if (index === -1) return { success: false, error: "Original OEM not found." };
-    settings.oems[index] = newName;
-    if (settings.staff) {
-       for (var j = 0; j < settings.staff.length; j++) {
-         if (settings.staff[j].oem === oldName) settings.staff[j].oem = newName;
-       }
-    }
-    PropertiesService.getScriptProperties().setProperty('APP_SETTINGS', JSON.stringify(settings));
-    return { success: true, settings: settings };
+    var error = null;
+    var locked = withSettingsLock(function(settings) {
+      if (settings.oems.indexOf(newName) !== -1) { error = "OEM already exists."; return; }
+      var index = settings.oems.indexOf(oldName);
+      if (index === -1) { error = "Original OEM not found."; return; }
+      settings.oems[index] = newName;
+      if (settings.staff) {
+         for (var j = 0; j < settings.staff.length; j++) {
+           if (settings.staff[j].oem === oldName) settings.staff[j].oem = newName;
+         }
+      }
+    });
+    if (error) return { success: false, error: error };
+    return { success: true, settings: locked.settings };
   } catch (e) { return { success: false, error: e.toString() }; }
 }
 function addLocationWebApp(locName, locType, locSection) {
   try {
-    var settings = ensureSettings();
-    for (var i=0; i<settings.locations.length; i++) {
-      if (settings.locations[i].name === locName) return { success: false, error: "Location already exists." };
-    }
-    settings.locations.push({ name: locName, type: locType, section: locSection || "BRC-URN" });
-    PropertiesService.getScriptProperties().setProperty('APP_SETTINGS', JSON.stringify(settings));
+    var error = null;
+    var locked = withSettingsLock(function(settings) {
+      for (var i=0; i<settings.locations.length; i++) {
+        if (settings.locations[i].name === locName) { error = "Location already exists."; return; }
+      }
+      settings.locations.push({ name: locName, type: locType, section: locSection || "BRC-URN", closedSince: null, closedReason: "" });
+    });
+    if (error) return { success: false, error: error };
+    var settings = locked.settings;
     var ss = getSafeSpreadsheet();
     settings.years.forEach(function(y) {
       var sheet = ss.getSheetByName("Dashboard_" + y);
@@ -442,9 +497,10 @@ function addLocationWebApp(locName, locType, locSection) {
 }
 function deleteLocationWebApp(locName) {
   try {
-    var settings = ensureSettings();
-    settings.locations = settings.locations.filter(function(l) { return l.name !== locName; });
-    PropertiesService.getScriptProperties().setProperty('APP_SETTINGS', JSON.stringify(settings));
+    var locked = withSettingsLock(function(settings) {
+      settings.locations = settings.locations.filter(function(l) { return l.name !== locName; });
+    });
+    var settings = locked.settings;
     var ss = getSafeSpreadsheet();
     settings.years.forEach(function(y) {
       var sheet = ss.getSheetByName("Dashboard_" + y);
@@ -514,14 +570,21 @@ function closeLocationWebApp(locName, year, monthIndex, reason) {
       }
     });
 
-    loc.closedSince = { year: year, monthIndex: monthIndex };
-    loc.closedReason = reason || "";
-    PropertiesService.getScriptProperties().setProperty('APP_SETTINGS', JSON.stringify(settings));
+    var locked = withSettingsLock(function(freshSettings) {
+      var freshLoc = null;
+      for (var i = 0; i < freshSettings.locations.length; i++) {
+        if (freshSettings.locations[i].name === locName) { freshLoc = freshSettings.locations[i]; break; }
+      }
+      if (freshLoc) {
+        freshLoc.closedSince = { year: year, monthIndex: monthIndex };
+        freshLoc.closedReason = reason || "";
+      }
+    });
 
     writeLog("CLOSE_LOCATION", "Marked '" + locName + "' as Closed at Site from " + months[monthIndex] + " " + year +
       (reason ? (" — " + reason) : "") + " (" + lockedCells + " month(s) locked, " + preservedCells + " existing upload(s) preserved)");
 
-    return { success: true, settings: settings };
+    return { success: true, settings: locked.settings };
   } catch (e) { return { success: false, error: e.toString() }; }
 }
 // Reverses closeLocationWebApp. Only cells still holding the auto-set "Closed" placeholder are
@@ -563,19 +626,27 @@ function reopenLocationWebApp(locName) {
       }
     });
 
-    loc.closedSince = null;
-    loc.closedReason = "";
-    PropertiesService.getScriptProperties().setProperty('APP_SETTINGS', JSON.stringify(settings));
+    var locked = withSettingsLock(function(freshSettings) {
+      var freshLoc = null;
+      for (var i = 0; i < freshSettings.locations.length; i++) {
+        if (freshSettings.locations[i].name === locName) { freshLoc = freshSettings.locations[i]; break; }
+      }
+      if (freshLoc) {
+        freshLoc.closedSince = null;
+        freshLoc.closedReason = "";
+      }
+    });
+
     writeLog("REOPEN_LOCATION", "Reopened '" + locName + "' for maintenance tracking");
-    return { success: true, settings: settings };
+    return { success: true, settings: locked.settings };
   } catch (e) { return { success: false, error: e.toString() }; }
 }
 function updateStaffWebApp(staffArray) {
   try {
-    var settings = ensureSettings();
-    settings.staff = staffArray;
-    PropertiesService.getScriptProperties().setProperty('APP_SETTINGS', JSON.stringify(settings));
-    return { success: true, settings: settings };
+    var locked = withSettingsLock(function(settings) {
+      settings.staff = staffArray;
+    });
+    return { success: true, settings: locked.settings };
   } catch (e) { return { success: false, error: e.toString() }; }
 }
 // ==========================================
