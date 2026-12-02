@@ -508,6 +508,12 @@
         if(settings.sections) setNewLocSection(settings.sections[0]);
         setShowAdminPanel(true);
         fetchLogs();
+        // Silent 10s auto-refreshes update the grid but intentionally skip touching
+        // `settings` (so they don't clobber in-progress admin edits), which means any
+        // server-side reconciliation (e.g. a location re-registered after being restored
+        // via Sheets Version History) can sit unreflected in the Admin panel until the
+        // next non-silent refresh. Force one now so Locations/Staff/etc. are current.
+        fetchData(selectedYear, false);
       };
       const handleAdminMonthYearChange = (e) => {
          const y = parseInt(e.target.value);
