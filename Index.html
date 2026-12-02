@@ -115,6 +115,10 @@
       const [newLocName, setNewLocName] = useState('');
       const [newLocType, setNewLocType] = useState('Stations (SKAVACH)');
       const [newLocSection, setNewLocSection] = useState(settings.sections?.[0] || 'BRC-URN');
+      const [closeTargetLoc, setCloseTargetLoc] = useState(null);
+      const [closeYear, setCloseYear] = useState(selectedYear);
+      const [closeMonth, setCloseMonth] = useState(MONTHS[new Date().getMonth()]);
+      const [closeReason, setCloseReason] = useState('');
       const [adminMonthsYear, setAdminMonthsYear] = useState(selectedYear);
       const [staffForm, setStaffForm] = useState([]);
       const [visibleMonthsForm, setVisibleMonthsForm] = useState(MONTHS);
@@ -236,7 +240,9 @@
         setPendingOtpStaff(null); setOtpInput(''); setGeneratedOtp(''); setOtpTimer(0); setOtpExpiryTime(0); setOtpError('');
         setDeleteProcess(false); setExpectedDeleteOtp(''); setDeleteOtp(''); setDeleteOtpTimer(0); setDeleteOtpExpiry(0); setDeleteOtpError('');
         setVswrOnlyMode(false); setStandaloneVswrFile(null); setIsVswrUploading(false);
-        if (monthData.status === 'Pending') {
+        if (monthData.status === 'Closed') {
+          setModal({ isOpen: true, type: 'closed', cellInfo: { location, ...monthData } });
+        } else if (monthData.status === 'Pending') {
           setModal({ isOpen: true, type: 'upload', cellInfo: { location, ...monthData } });
           setUploadFile(null);
           setVswrFile(null); // Reset VSWR file
@@ -475,20 +481,20 @@
         return settings.visibleMonths[selectedYear] || MONTHS;
       }, [settings.visibleMonths, selectedYear]);
       const calculatedStats = useMemo(() => {
-        let done = 0, review = 0, pending = 0, total = 0;
+        let done = 0, review = 0, pending = 0, closed = 0, total = 0;
         filteredData.forEach(loc => {
           if (loc.months) {
             loc.months.forEach(m => {
               if (displayedMonths.includes(m.month)) {
-                if (m.status === 'Done') done++;
-                else if (m.status === 'Review') review++;
-                else pending++;
-                total++;
+                if (m.status === 'Done') { done++; total++; }
+                else if (m.status === 'Review') { review++; total++; }
+                else if (m.status === 'Closed') { closed++; }
+                else { pending++; total++; }
               }
             });
           }
         });
-        return { done, review, pending, total };
+        return { done, review, pending, closed, total };
       }, [filteredData, displayedMonths]);
       const openAdminPanel = () => {
         setAdminTab('Logs'); 
@@ -560,10 +566,45 @@
                const y = args[0];
                const mArray = args[1];
                setSettings({...settings, visibleMonths: { ...(settings.visibleMonths || {}), [y]: mArray }});
+            } else if (actionFunc === 'closeLocationWebApp') {
+               const [locName, cYear, cMonthIdx, cReason] = args;
+               const updatedLocations = settings.locations.map(l => l.name === locName ? { ...l, closedSince: { year: cYear, monthIndex: cMonthIdx }, closedReason: cReason || '' } : l);
+               setSettings({...settings, locations: updatedLocations});
+               if (cYear === selectedYear) {
+                 setData(prev => prev.map(loc => loc.name !== locName ? loc : {
+                   ...loc, closedSince: { year: cYear, monthIndex: cMonthIdx }, closedReason: cReason || '',
+                   months: loc.months.map(m => (MONTHS.indexOf(m.month) >= cMonthIdx && m.status !== 'Done' && m.status !== 'Review') ? { ...m, status: 'Closed' } : m)
+                 }));
+               }
+            } else if (actionFunc === 'reopenLocationWebApp') {
+               const locName = args[0];
+               const updatedLocations = settings.locations.map(l => l.name === locName ? { ...l, closedSince: null, closedReason: '' } : l);
+               setSettings({...settings, locations: updatedLocations});
+               setData(prev => prev.map(loc => loc.name !== locName ? loc : {
+                 ...loc, closedSince: null, closedReason: '',
+                 months: loc.months.map(m => m.status === 'Closed' ? { ...m, status: 'Pending' } : m)
+               }));
             }
-            setIsAdminUpdating(false); 
+            setIsAdminUpdating(false);
           }, 800);
         }
+      };
+      const openCloseLocationDialog = (loc) => {
+        setCloseTargetLoc(loc);
+        setCloseYear(selectedYear);
+        setCloseMonth(MONTHS[new Date().getMonth()]);
+        setCloseReason('');
+      };
+      const submitCloseLocation = () => {
+        if (!closeTargetLoc) return;
+        const monthIdx = MONTHS.indexOf(closeMonth);
+        if (!confirm(`Mark '${closeTargetLoc.name}' as Closed at Site from ${closeMonth} ${closeYear} onward?\n\nUpload will be disabled from that month forward (any report already uploaded is kept as-is), and these months will no longer count toward the Pending stats.`)) return;
+        handleAdminAction('closeLocationWebApp', closeTargetLoc.name, closeYear, monthIdx, closeReason);
+        setCloseTargetLoc(null);
+      };
+      const handleReopenLocation = (loc) => {
+        if (!confirm(`Reopen '${loc.name}' for maintenance tracking? Upload will be required again from its closure date onward.`)) return;
+        handleAdminAction('reopenLocationWebApp', loc.name);
       };
       if (loading && data.length === 0) {
         return <div className="min-h-screen flex items-center justify-center text-blue-600 font-medium text-lg"><div className="animate-spin rounded-full h-8 w-8 border-b-2 border-blue-600 mr-3"></div> Loading Dashboard...</div>;
@@ -605,6 +646,12 @@
                   <div className="bg-slate-200 dark:bg-slate-600 p-2 rounded-lg text-slate-500 dark:text-slate-300"><Icons.Upload/></div>
                   <div><p className="text-[10px] text-slate-500 dark:text-slate-400 font-bold uppercase tracking-wider">Pending</p><p className="text-2xl font-black text-slate-700 dark:text-slate-200 leading-none">{calculatedStats.pending}</p></div>
                 </div>
+                {calculatedStats.closed > 0 && (
+                  <div className="bg-slate-100 dark:bg-slate-900/40 px-5 py-3 rounded-xl border border-slate-200 dark:border-slate-700 flex items-center gap-3 min-w-[140px] transition-colors" title="Closed at Site - excluded from pending counts">
+                    <div className="bg-slate-200 dark:bg-slate-700 p-2 rounded-lg text-slate-400 dark:text-slate-500"><Icons.Ban/></div>
+                    <div><p className="text-[10px] text-slate-400 dark:text-slate-500 font-bold uppercase tracking-wider">Closed at Site</p><p className="text-2xl font-black text-slate-500 dark:text-slate-400 leading-none">{calculatedStats.closed}</p></div>
+                  </div>
+                )}
               </div>
             </div>
             {/* Toolbar */}
@@ -663,13 +710,16 @@
                     {filteredData.map((loc) => (
                       <tr key={loc.rowIndex} className="hover:bg-slate-50/80 dark:hover:bg-slate-700/50 transition-colors group">
                         <td className="px-5 py-3 sticky-col bg-white dark:bg-slate-800 group-hover:bg-slate-50/80 dark:group-hover:bg-slate-700/80 transition-colors">
-                          <div className="font-bold text-slate-800 dark:text-slate-200">{loc.name}</div>
+                          <div className="font-bold text-slate-800 dark:text-slate-200 flex items-center gap-2">
+                            {loc.name}
+                            {loc.closedSince && <span className="px-1.5 py-0.5 rounded text-[9px] font-bold bg-slate-200 dark:bg-slate-600 text-slate-600 dark:text-slate-200 uppercase tracking-wider" title={loc.closedReason || 'Closed at site'}>Closed</span>}
+                          </div>
                           <div className="text-[10px] font-bold text-slate-400 dark:text-slate-500 uppercase tracking-wider">{loc.type} • {loc.section}</div>
                         </td>
                         {loc.months.filter(m => displayedMonths.includes(m.month)).map(m => (
                           <td key={m.colIndex} className="px-2 py-2">
-                            <button onClick={() => handleCellClick(loc, m)} className={`w-full h-11 rounded-lg flex items-center justify-center transition-all duration-200 border shadow-sm ${ m.status === 'Done' ? 'bg-emerald-50/50 dark:bg-emerald-900/20 border-emerald-200 dark:border-emerald-800/50 text-emerald-600 dark:text-emerald-400 hover:bg-emerald-100 dark:hover:bg-emerald-900/40' : m.status === 'Review' ? 'bg-amber-50/50 dark:bg-amber-900/20 border-amber-200 dark:border-amber-800/50 text-amber-600 dark:text-amber-400 hover:bg-amber-100 dark:hover:bg-amber-900/40' : 'bg-slate-50 dark:bg-slate-800/50 border-slate-200 dark:border-slate-700 text-slate-400 dark:text-slate-500 hover:bg-blue-50 dark:hover:bg-blue-900/20 hover:border-blue-300 dark:hover:border-blue-800 hover:text-blue-600 dark:hover:text-blue-400 border-dashed hover:border-solid' }`}>
-                              {m.status === 'Done' ? <Icons.Check /> : m.status === 'Review' ? <Icons.Alert /> : <Icons.Upload />}
+                            <button onClick={() => handleCellClick(loc, m)} className={`w-full h-11 rounded-lg flex items-center justify-center transition-all duration-200 border shadow-sm ${ m.status === 'Done' ? 'bg-emerald-50/50 dark:bg-emerald-900/20 border-emerald-200 dark:border-emerald-800/50 text-emerald-600 dark:text-emerald-400 hover:bg-emerald-100 dark:hover:bg-emerald-900/40' : m.status === 'Review' ? 'bg-amber-50/50 dark:bg-amber-900/20 border-amber-200 dark:border-amber-800/50 text-amber-600 dark:text-amber-400 hover:bg-amber-100 dark:hover:bg-amber-900/40' : m.status === 'Closed' ? 'bg-slate-100 dark:bg-slate-800 border-slate-200 dark:border-slate-700 text-slate-400 dark:text-slate-600 hover:bg-slate-200 dark:hover:bg-slate-700/70' : 'bg-slate-50 dark:bg-slate-800/50 border-slate-200 dark:border-slate-700 text-slate-400 dark:text-slate-500 hover:bg-blue-50 dark:hover:bg-blue-900/20 hover:border-blue-300 dark:hover:border-blue-800 hover:text-blue-600 dark:hover:text-blue-400 border-dashed hover:border-solid' }`}>
+                              {m.status === 'Done' ? <Icons.Check /> : m.status === 'Review' ? <Icons.Alert /> : m.status === 'Closed' ? <Icons.Ban /> : <Icons.Upload />}
                             </button>
                           </td>
                         ))}
@@ -839,16 +889,60 @@
                         </div>
                         <button disabled={isAdminUpdating || !newLocName} onClick={() => handleAdminAction('addLocationWebApp', newLocName, newLocType, newLocSection)} className="px-6 py-2 h-10 bg-blue-600 text-white font-bold rounded-lg hover:bg-blue-700 disabled:opacity-50">Add</button>
                       </div>
+                      {closeTargetLoc && (
+                        <div className="bg-white dark:bg-slate-800 p-5 rounded-xl border border-amber-300 dark:border-amber-700 shadow-sm">
+                          <h3 className="font-bold text-slate-800 dark:text-slate-200 mb-1">Mark "{closeTargetLoc.name}" as Closed at Site</h3>
+                          <p className="text-xs text-slate-500 dark:text-slate-400 mb-4">Upload will be disabled from the selected month onward (any report already uploaded for that month or earlier is kept), and these months will no longer count toward the Pending stats.</p>
+                          <div className="flex flex-wrap gap-3 mb-4">
+                            <div>
+                              <label className="block text-xs font-bold text-slate-500 dark:text-slate-400 mb-1">Effective Year</label>
+                              <select value={closeYear} onChange={e=>setCloseYear(parseInt(e.target.value))} className="border border-slate-300 dark:border-slate-600 bg-white dark:bg-slate-900 text-slate-900 dark:text-white rounded-lg p-2 outline-none">
+                                {settings.years.map(y => <option key={y} value={y} className="bg-white dark:bg-slate-800 text-slate-900 dark:text-slate-100">{y}</option>)}
+                              </select>
+                            </div>
+                            <div>
+                              <label className="block text-xs font-bold text-slate-500 dark:text-slate-400 mb-1">Effective Month</label>
+                              <select value={closeMonth} onChange={e=>setCloseMonth(e.target.value)} className="border border-slate-300 dark:border-slate-600 bg-white dark:bg-slate-900 text-slate-900 dark:text-white rounded-lg p-2 outline-none">
+                                {MONTHS.map(m => <option key={m} value={m} className="bg-white dark:bg-slate-800 text-slate-900 dark:text-slate-100">{m}</option>)}
+                              </select>
+                            </div>
+                            <div className="flex-1 min-w-[200px]">
+                              <label className="block text-xs font-bold text-slate-500 dark:text-slate-400 mb-1">Reason (optional)</label>
+                              <input type="text" value={closeReason} onChange={e=>setCloseReason(e.target.value)} placeholder="e.g. Station decommissioned" className="w-full border border-slate-300 dark:border-slate-600 bg-white dark:bg-slate-900 text-slate-900 dark:text-white rounded-lg p-2 outline-none" />
+                            </div>
+                          </div>
+                          <div className="flex gap-3">
+                            <button disabled={isAdminUpdating} onClick={submitCloseLocation} className="px-6 py-2 bg-slate-800 dark:bg-slate-700 text-white font-bold rounded-lg hover:bg-slate-700 dark:hover:bg-slate-600 disabled:opacity-50">Confirm Closure</button>
+                            <button onClick={() => setCloseTargetLoc(null)} className="px-6 py-2 bg-white dark:bg-slate-800 border border-slate-300 dark:border-slate-600 text-slate-700 dark:text-slate-300 font-bold rounded-lg hover:bg-slate-50 dark:hover:bg-slate-700">Cancel</button>
+                          </div>
+                        </div>
+                      )}
                       <div className="bg-white dark:bg-slate-800 rounded-xl border border-slate-200 dark:border-slate-700 overflow-hidden shadow-sm">
                         <table className="w-full text-sm text-left">
-                          <thead className="bg-slate-100 dark:bg-slate-700/50 text-slate-600 dark:text-slate-300 border-b border-slate-200 dark:border-slate-700"><tr><th className="p-3">Location Name</th><th className="p-3">Section</th><th className="p-3">Type</th><th className="p-3 w-20">Action</th></tr></thead>
+                          <thead className="bg-slate-100 dark:bg-slate-700/50 text-slate-600 dark:text-slate-300 border-b border-slate-200 dark:border-slate-700"><tr><th className="p-3">Location Name</th><th className="p-3">Section</th><th className="p-3">Type</th><th className="p-3">Status</th><th className="p-3 w-44">Action</th></tr></thead>
                           <tbody>
                             {settings.locations.map(loc => (
                               <tr key={loc.name} className="border-b border-slate-50 dark:border-slate-700/50 hover:bg-slate-50 dark:hover:bg-slate-700/50">
                                 <td className="p-3 font-semibold text-slate-800 dark:text-slate-200">{loc.name}</td>
                                 <td className="p-3 text-slate-500 dark:text-slate-400">{loc.section || 'BRC-URN'}</td>
                                 <td className="p-3 text-slate-500 dark:text-slate-400">{loc.type}</td>
-                                <td className="p-3"><button disabled={isAdminUpdating} onClick={() => { if(confirm(`Delete ${loc.name}?`)) handleAdminAction('deleteLocationWebApp', loc.name) }} className="text-red-500 hover:bg-red-50 dark:hover:bg-red-900/20 p-2 rounded-lg transition-colors"><Icons.Trash/></button></td>
+                                <td className="p-3">
+                                  {loc.closedSince ? (
+                                    <span className="px-2 py-1 rounded text-xs font-bold bg-slate-200 dark:bg-slate-700 text-slate-600 dark:text-slate-300" title={loc.closedReason || ''}>Closed since {MONTHS[loc.closedSince.monthIndex]} {loc.closedSince.year}</span>
+                                  ) : (
+                                    <span className="px-2 py-1 rounded text-xs font-bold bg-emerald-100 dark:bg-emerald-900/30 text-emerald-700 dark:text-emerald-400">Active</span>
+                                  )}
+                                </td>
+                                <td className="p-3">
+                                  <div className="flex items-center gap-1">
+                                    {loc.closedSince ? (
+                                      <button disabled={isAdminUpdating} onClick={() => handleReopenLocation(loc)} className="text-emerald-600 dark:text-emerald-400 hover:bg-emerald-50 dark:hover:bg-emerald-900/20 px-2 py-1.5 rounded-lg transition-colors text-xs font-bold disabled:opacity-50" title="Reopen for maintenance tracking">Reopen</button>
+                                    ) : (
+                                      <button disabled={isAdminUpdating} onClick={() => openCloseLocationDialog(loc)} className="text-slate-500 dark:text-slate-400 hover:bg-slate-100 dark:hover:bg-slate-700 px-2 py-1.5 rounded-lg transition-colors text-xs font-bold disabled:opacity-50" title="Mark as Closed at Site">Close at Site</button>
+                                    )}
+                                    <button disabled={isAdminUpdating} onClick={() => { if(confirm(`Delete ${loc.name}?`)) handleAdminAction('deleteLocationWebApp', loc.name) }} className="text-red-500 hover:bg-red-50 dark:hover:bg-red-900/20 p-2 rounded-lg transition-colors"><Icons.Trash/></button>
+                                  </div>
+                                </td>
                               </tr>
                             ))}
                           </tbody>
@@ -943,7 +1037,7 @@
               <div className="bg-white dark:bg-slate-800 rounded-2xl w-full max-w-md shadow-2xl overflow-hidden ring-1 ring-black/5 animate-in zoom-in-95 duration-200 flex flex-col max-h-[90vh] border border-slate-200 dark:border-slate-700">
                 <div className="px-6 py-4 border-b border-slate-100 dark:border-slate-700 bg-slate-50/50 dark:bg-slate-800 flex justify-between items-start shrink-0">
                   <div>
-                    <h3 className="text-lg font-bold text-slate-900 dark:text-white">{modal.type === 'upload' ? 'Upload Report' : 'Report Details'}</h3>
+                    <h3 className="text-lg font-bold text-slate-900 dark:text-white">{modal.type === 'upload' ? 'Upload Report' : modal.type === 'closed' ? 'Location Closed' : 'Report Details'}</h3>
                     <p className="text-sm text-slate-500 dark:text-slate-400 mt-0.5">{modal.cellInfo.location.name} • <span className="font-semibold text-blue-600 dark:text-blue-400">{modal.cellInfo.month} {selectedYear}</span></p>
                   </div>
                   {!isProcessing && <button onClick={closeModal} className="text-slate-400 hover:text-slate-700 dark:hover:text-slate-200 bg-slate-100 dark:bg-slate-700 hover:bg-slate-200 dark:hover:bg-slate-600 p-1.5 rounded-full"><svg className="w-5 h-5" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path strokeLinecap="round" strokeLinejoin="round" strokeWidth="2" d="M6 18L18 6M6 6l12 12"></path></svg></button>}
@@ -1030,6 +1124,23 @@
                       <div className="mb-6"><label className="block text-sm font-bold text-slate-700 dark:text-slate-300 mb-2">Comments (Optional)</label><textarea rows="3" disabled={isProcessing} value={comments} onChange={(e) => setComments(e.target.value)} className="w-full border border-slate-200 dark:border-slate-700 rounded-lg p-3 text-sm focus:ring-2 focus:ring-blue-500 bg-slate-50 dark:bg-slate-900 text-slate-900 dark:text-white placeholder:text-slate-400 dark:placeholder:text-slate-500" placeholder="Leave empty for 'Done' status..."></textarea></div>
                       <button type="submit" disabled={isProcessing || (isGAS && !uploadFile)} className="w-full bg-blue-600 text-white font-bold py-3 px-4 rounded-xl hover:bg-blue-700 disabled:opacity-50 flex justify-center items-center shadow-sm">{isProcessing ? <><div className="animate-spin rounded-full h-5 w-5 border-b-2 border-white mr-2"></div> Processing...</> : 'Upload & Mark Complete'}</button>
                     </form>
+                  </div>
+                )}
+                {/* Modal Body - CLOSED AT SITE */}
+                {modal.type === 'closed' && (
+                  <div className="p-6">
+                    <div className="flex items-center gap-3 mb-5 p-4 rounded-xl border bg-slate-50 dark:bg-slate-900/50 border-slate-200 dark:border-slate-700">
+                      <div className="p-2.5 rounded-lg bg-slate-200 dark:bg-slate-700 text-slate-500 dark:text-slate-300"><Icons.Ban/></div>
+                      <div>
+                        <div className="text-xs font-bold text-slate-400 dark:text-slate-500 uppercase tracking-wider mb-0.5">Status</div>
+                        <div className="font-bold text-lg leading-none text-slate-600 dark:text-slate-300">Closed at Site</div>
+                      </div>
+                    </div>
+                    <p className="text-sm text-slate-600 dark:text-slate-400 mb-3">This location was flagged as closed at site, so no maintenance upload is required for this month onward.</p>
+                    {modal.cellInfo.location.closedReason && (
+                      <div className="bg-slate-50 dark:bg-slate-900/40 border border-slate-200 dark:border-slate-700 rounded-lg p-3 text-sm text-slate-700 dark:text-slate-300 whitespace-pre-wrap">{modal.cellInfo.location.closedReason}</div>
+                    )}
+                    {isAdmin && <p className="text-xs text-slate-400 dark:text-slate-500 mt-4">An admin can reopen this location from Admin Settings → Locations.</p>}
                   </div>
                 )}
                 {/* Modal Body - VIEW MODE */}

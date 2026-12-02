@@ -73,6 +73,8 @@ function ensureSettings() {
     if (settings.locations) {
        settings.locations.forEach(function(loc) {
           if (!loc.section) { loc.section = "BRC-URN"; updated = true; }
+          if (typeof loc.closedSince === 'undefined') { loc.closedSince = null; updated = true; }
+          if (typeof loc.closedReason === 'undefined') { loc.closedReason = ""; updated = true; }
        });
     }
     if (settings.staff) {
@@ -151,7 +153,7 @@ function doGet(e) {
     template.initialData = JSON.stringify({ success: false, error: err.toString() });
   }
   return template.evaluate()
-      .setTitle('BRC-URN Maintenance Dashboard')
+      .setTitle('BRC Division Kavach Site maintenance')
       .setXFrameOptionsMode(HtmlService.XFrameOptionsMode.ALLOWALL)
       .addMetaTag('viewport', 'width=device-width, initial-scale=1');
 }
@@ -177,7 +179,7 @@ function getDashboardData(year) {
     }
     var lastRow = sheet.getLastRow();
     var locationsData = [];
-    var stats = { done: 0, review: 0, pending: 0, total: 0 };
+    var stats = { done: 0, review: 0, pending: 0, closed: 0, total: 0 };
     var months = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
     if (lastRow >= 6) {
       var dataRange = sheet.getRange(6, 1, lastRow - 5, 13);
@@ -186,11 +188,14 @@ function getDashboardData(year) {
       for (var r = 0; r < values.length; r++) {
         var locNameFull = values[r][0].toString();
         var type = "Other";
-        var section = "BRC-URN"; 
+        var section = "BRC-URN";
+        var closedSince = null, closedReason = "";
         for (var i=0; i<settings.locations.length; i++) {
           if (settings.locations[i].name === locNameFull) {
-            type = settings.locations[i].type; 
+            type = settings.locations[i].type;
             section = settings.locations[i].section || "BRC-URN";
+            closedSince = settings.locations[i].closedSince || null;
+            closedReason = settings.locations[i].closedReason || "";
             break;
           }
         }
@@ -220,13 +225,13 @@ function getDashboardData(year) {
               } else comments = extractedComments;
             }
           }
-          if (status === "Done") stats.done++;
-          else if (status === "Review") stats.review++;
-          else stats.pending++;
-          stats.total++;
+          if (status === "Done") { stats.done++; stats.total++; }
+          else if (status === "Review") { stats.review++; stats.total++; }
+          else if (status === "Closed") { stats.closed++; }
+          else { stats.pending++; stats.total++; }
           monthData.push({ month: months[c-1], colIndex: c + 1, status: status, link: link, vswrLink: vswrLink, reportDetails: reportDetails, comments: comments });
         }
-        locationsData.push({ rowIndex: r + 6, name: locNameFull, type: type, section: section, months: monthData });
+        locationsData.push({ rowIndex: r + 6, name: locNameFull, type: type, section: section, closedSince: closedSince, closedReason: closedReason, months: monthData });
       }
     }
     return { 
@@ -434,6 +439,115 @@ function deleteLocationWebApp(locName) {
         }
       }
     });
+    return { success: true, settings: settings };
+  } catch (e) { return { success: false, error: e.toString() }; }
+}
+// Flags a location as "Closed at Site" from a given month/year onward. Upload is disabled for
+// that month and every month after it (that cell is no longer actionable and drops out of the
+// Pending/stats counts), while anything already uploaded earlier - including a report that was
+// already uploaded for the effective month itself before this was flagged - is left untouched.
+function closeLocationWebApp(locName, year, monthIndex, reason) {
+  try {
+    var settings = ensureSettings();
+    var loc = null;
+    for (var i = 0; i < settings.locations.length; i++) {
+      if (settings.locations[i].name === locName) { loc = settings.locations[i]; break; }
+    }
+    if (!loc) return { success: false, error: "Location not found." };
+
+    year = parseInt(year);
+    monthIndex = parseInt(monthIndex);
+    if (isNaN(year) || isNaN(monthIndex) || monthIndex < 0 || monthIndex > 11) {
+      return { success: false, error: "Invalid effective month/year." };
+    }
+
+    var months = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
+    var ss = getSafeSpreadsheet();
+    var lockedCells = 0, preservedCells = 0;
+
+    settings.years.forEach(function(y) {
+      if (y < year) return; // sheets entirely before the cutoff are left alone
+      var sheet = ss.getSheetByName("Dashboard_" + y);
+      if (!sheet) return;
+      var lastRow = sheet.getLastRow();
+      if (lastRow < 6) return;
+
+      var names = sheet.getRange(6, 1, lastRow - 5, 1).getValues();
+      var rowIdx = -1;
+      for (var r = 0; r < names.length; r++) { if (names[r][0] === locName) { rowIdx = r + 6; break; } }
+      if (rowIdx === -1) return;
+
+      var startCol = (y === year) ? (monthIndex + 2) : 2; // column 2 = Jan
+      for (var c = startCol; c <= 13; c++) {
+        var cell = sheet.getRange(rowIdx, c);
+        var currentValue = cell.getValue();
+        var currentNote = cell.getNote() || "";
+        // Preserve a month that already has a maintenance/VSWR report uploaded - never
+        // overwrite real data, even for the cutoff month itself.
+        if (currentValue === "Done" || currentValue === "Review" || currentNote.indexOf("Maintenance Link:") !== -1) {
+          preservedCells++;
+          continue;
+        }
+        cell.setValue("Closed");
+        cell.setNote("Location closed at site" + (reason ? ": " + reason : "") + "\nEffective from: " + months[monthIndex] + " " + year);
+        cell.setBackground("#e2e8f0").setFontColor("#94a3b8");
+        lockedCells++;
+      }
+    });
+
+    loc.closedSince = { year: year, monthIndex: monthIndex };
+    loc.closedReason = reason || "";
+    PropertiesService.getScriptProperties().setProperty('APP_SETTINGS', JSON.stringify(settings));
+
+    writeLog("CLOSE_LOCATION", "Marked '" + locName + "' as Closed at Site from " + months[monthIndex] + " " + year +
+      (reason ? (" — " + reason) : "") + " (" + lockedCells + " month(s) locked, " + preservedCells + " existing upload(s) preserved)");
+
+    return { success: true, settings: settings };
+  } catch (e) { return { success: false, error: e.toString() }; }
+}
+// Reverses closeLocationWebApp. Only cells still holding the auto-set "Closed" placeholder are
+// reverted to Pending - any real uploads are never touched here either.
+function reopenLocationWebApp(locName) {
+  try {
+    var settings = ensureSettings();
+    var loc = null;
+    for (var i = 0; i < settings.locations.length; i++) {
+      if (settings.locations[i].name === locName) { loc = settings.locations[i]; break; }
+    }
+    if (!loc) return { success: false, error: "Location not found." };
+    if (!loc.closedSince) return { success: false, error: "Location is not currently closed." };
+
+    var cutoffYear = loc.closedSince.year;
+    var cutoffMonth = loc.closedSince.monthIndex;
+    var ss = getSafeSpreadsheet();
+
+    settings.years.forEach(function(y) {
+      if (y < cutoffYear) return;
+      var sheet = ss.getSheetByName("Dashboard_" + y);
+      if (!sheet) return;
+      var lastRow = sheet.getLastRow();
+      if (lastRow < 6) return;
+
+      var names = sheet.getRange(6, 1, lastRow - 5, 1).getValues();
+      var rowIdx = -1;
+      for (var r = 0; r < names.length; r++) { if (names[r][0] === locName) { rowIdx = r + 6; break; } }
+      if (rowIdx === -1) return;
+
+      var startCol = (y === cutoffYear) ? (cutoffMonth + 2) : 2;
+      for (var c = startCol; c <= 13; c++) {
+        var cell = sheet.getRange(rowIdx, c);
+        if (cell.getValue() === "Closed") {
+          cell.clearNote();
+          cell.setValue("Pending");
+          cell.setBackground("#f1f5f9").setFontColor("#94a3b8");
+        }
+      }
+    });
+
+    loc.closedSince = null;
+    loc.closedReason = "";
+    PropertiesService.getScriptProperties().setProperty('APP_SETTINGS', JSON.stringify(settings));
+    writeLog("REOPEN_LOCATION", "Reopened '" + locName + "' for maintenance tracking");
     return { success: true, settings: settings };
   } catch (e) { return { success: false, error: e.toString() }; }
 }
@@ -664,7 +778,11 @@ function buildDashboardSheet(year, locations) {
     var pendingValues = [];
     for(var r=0; r<locations.length; r++) {
       var row = [];
-      for(var c=0; c<months.length; c++) row.push("Pending");
+      var cs = locations[r].closedSince;
+      for(var c=0; c<months.length; c++) {
+        var isClosedByNow = cs && (year > cs.year || (year === cs.year && c >= cs.monthIndex));
+        row.push(isClosedByNow ? "Closed" : "Pending");
+      }
       pendingValues.push(row);
     }
     dataRange.setValues(pendingValues).setHorizontalAlignment("center").setVerticalAlignment("middle").setBorder(true, true, true, true, true, true, "#e2e8f0", SpreadsheetApp.BorderStyle.SOLID);
@@ -672,6 +790,7 @@ function buildDashboardSheet(year, locations) {
     rules.push(SpreadsheetApp.newConditionalFormatRule().whenTextEqualTo("Done").setBackground("#dcfce7").setFontColor("#166534").setRanges([dataRange]).build());
     rules.push(SpreadsheetApp.newConditionalFormatRule().whenTextEqualTo("Review").setBackground("#fef3c7").setFontColor("#92400e").setRanges([dataRange]).build());
     rules.push(SpreadsheetApp.newConditionalFormatRule().whenTextEqualTo("Pending").setBackground("#f1f5f9").setFontColor("#94a3b8").setRanges([dataRange]).build());
+    rules.push(SpreadsheetApp.newConditionalFormatRule().whenTextEqualTo("Closed").setBackground("#e2e8f0").setFontColor("#94a3b8").setRanges([dataRange]).build());
     sheet.setConditionalFormatRules(rules);
   }
   sheet.setFrozenRows(5);
